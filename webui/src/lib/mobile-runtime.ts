@@ -115,6 +115,11 @@ export function isMobileRuntimeActive(): boolean {
   return installedMobileRuntime !== null;
 }
 
+/** Remote Electron shares the paired transport, but uses the desktop interface. */
+export function isMobileShell(): boolean {
+  return isMobileRuntimeActive() && !(typeof window !== "undefined" && window.kohakuGateway);
+}
+
 export function recoverMobileRuntime(): Promise<void> {
   return installedMobileRuntime?.recover() ?? Promise.resolve();
 }
@@ -147,6 +152,18 @@ export function createMobileRuntime(transport: MobileTransport): MobileRuntime &
   };
   const pending = new Map<number, Entry>();
   const admitted = new Set<Entry>();
+  // The Go broker reserves four terminal results at the default 8 MiB limit.
+  // Leave one for the socket and one for native credential refresh. Count
+  // launches until their terminal event, not just until http() returns an ID.
+  const maxInFlight = 2;
+  const waiting = new Map<Entry, () => Promise<void>>();
+  const drain = () => {
+    for (const [entry, launch] of waiting) {
+      if (disposed || admitted.size - waiting.size >= maxInFlight) break;
+      waiting.delete(entry);
+      void launch();
+    }
+  };
   // Native returns its request ID after launch. Join terminal events arriving
   // during that interval, within the same finite admission and byte bounds.
   const early = new Map<number, MobileEvent>();
@@ -160,6 +177,7 @@ export function createMobileRuntime(transport: MobileTransport): MobileRuntime &
     if (entry.done) return;
     entry.done = true;
     admitted.delete(entry);
+    waiting.delete(entry);
     if (entry.id !== null) pending.delete(entry.id);
     clearTimeout(entry.timer);
     if (error) {
@@ -171,6 +189,7 @@ export function createMobileRuntime(transport: MobileTransport): MobileRuntime &
       entry.resolve({ requestId: entry.id!, status: event.status ?? 0,
         headers: event.headers ?? {}, bodyBase64: event.body_base64 ?? "" });
     }
+    drain();
   };
   const listeners = new Set<(event: MobileEvent) => void>();
   let listening: Promise<() => void> | null = null;
@@ -257,7 +276,7 @@ export function createMobileRuntime(transport: MobileTransport): MobileRuntime &
       const entry: Entry = { id: null, done: false, resolve, reject,
         timer: setTimeout(() => settle(entry, undefined, new MobileRuntimeError("mobile request timed out")), timeoutMs) };
       admitted.add(entry);
-      void (async () => {
+      waiting.set(entry, async () => {
         try {
           await ensureListener();
           if (entry.done || disposed) return;
@@ -282,7 +301,8 @@ export function createMobileRuntime(transport: MobileTransport): MobileRuntime &
         } catch (error) {
           settle(entry, undefined, error instanceof Error ? error : new MobileRuntimeError(String(error)));
         }
-      })();
+      });
+      drain();
     });
   };
 

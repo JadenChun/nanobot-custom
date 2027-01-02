@@ -2,27 +2,26 @@ import { Gateways, gatewayMenu } from "./gateways";
 import { join } from "node:path";
 import {
   app,
-  BrowserWindow,
+  type BrowserWindow,
   dialog,
   ipcMain,
   Menu,
   nativeImage,
   nativeTheme,
   protocol,
-  screen,
   session,
   shell,
   systemPreferences,
   Tray,
   type NativeImage,
-  type Session,
 } from "electron";
 import { BROWSER_EVENT_CHANNEL } from "../shared/browser";
 import { installBrowserChatBridge } from "./browser/chat-bridge";
 import { createBrowserRuntime, type BrowserRuntime } from "./browser/electron";
 import type { ChatWindowLike } from "./browser/host";
 import { runCliCommand } from "./cli";
-import { installEditContextMenu } from "./context-menu";
+import { createDesktopWindow } from "./desktop-window";
+import { createQuitFlow } from "./lifecycle";
 import { Controller, type InitialSelection } from "./controller";
 import {
   createElectronHost,
@@ -33,17 +32,9 @@ import {
 } from "./electron-host";
 import { runtimeFiles, userDataDirectory } from "./install-manifest";
 import { pushState, registerIpc } from "./ipc";
-import {
-  createQuitFlow,
-  installHideOnClose,
-  installQuitShortcut,
-  installZoomShortcuts,
-  WindowLifecycle,
-} from "./lifecycle";
 import { createMicrophone } from "./microphone";
-import { GatewayOrigin, installNavigationPolicy, isGatewayPage, REMOTE_SCHEME } from "./navigation";
+import { GatewayOrigin, installNavigationPolicy, REMOTE_SCHEME } from "./navigation";
 import { GATEWAY_SCHEME } from "./remote-scheme";
-import { installPageLoadHooks } from "./page-load";
 import { defaultRoots, load } from "./preferences";
 import {
   serveSetupFile,
@@ -56,17 +47,9 @@ import {
   installThemeBridge,
   readThemeChoice,
   readWindowBackgrounds,
-  windowBackground,
   writeThemeChoice,
-  type WindowBackgrounds,
 } from "./theme";
 import { startAppTray, trayFactory, type AppTray } from "./tray";
-import {
-  MIN_SIZE,
-  placeWindow,
-  readWindowState,
-  saveWindowState,
-} from "./window-state";
 
 // `__dirname` is not used: `bun build` replaces it with the source directory.
 const appRoot = app.getAppPath();
@@ -79,67 +62,6 @@ const { manifestPath, setupRoot, iconPath } = runtimeFiles({
 const overrides = testOverrides(app.isPackaged, process.env);
 // Set before anything reads it: the single-instance lock is scoped to this directory.
 app.setPath("userData", overrides.userData ?? userDataDirectory(app.getPath("appData")));
-
-const useWindowControlsOverlay = process.platform === "linux" || process.platform === "darwin";
-const TITLE_BAR_HEIGHT = 36;
-
-// Older backends still serve a chat header inside the page. Give them a drag area
-// above the page so the overlay cannot cover their controls.
-const LEGACY_TITLE_BAR_CSS = `
-  html:not(:has(#desktop-title-bar)) body {
-    box-sizing: border-box;
-    padding-top: env(titlebar-area-height, 0px);
-  }
-  html:not(:has(#desktop-title-bar)) body::before {
-    content: "";
-    position: fixed;
-    top: 0;
-    left: env(titlebar-area-x, 0px);
-    width: env(titlebar-area-width, 100%);
-    height: env(titlebar-area-height, 0px);
-    -webkit-app-region: drag;
-  }
-`;
-
-function createWindow(
-  windowSession: Session,
-  statePath: string,
-  backgrounds: WindowBackgrounds | null,
-): BrowserWindow {
-  const { maximized, ...bounds } = placeWindow(
-    readWindowState(statePath),
-    screen.getAllDisplays().map((display) => display.workArea),
-    screen.getPrimaryDisplay().workArea,
-    process.platform,
-  );
-  const window = new BrowserWindow({
-    title: "Kohaku",
-    ...bounds,
-    // Painted before any page, so opening the window does not flash another colour.
-    backgroundColor: windowBackground(backgrounds, nativeTheme.shouldUseDarkColors),
-    minWidth: MIN_SIZE.width,
-    minHeight: MIN_SIZE.height,
-    ...(useWindowControlsOverlay && {
-      titleBarStyle: "hidden",
-      titleBarOverlay: {
-        height: TITLE_BAR_HEIGHT,
-        ...(process.platform === "linux" && { color: "#00000000", symbolColor: "#858585" }),
-      },
-    }),
-    webPreferences: {
-      session: windowSession,
-      preload: join(appRoot, "dist", "preload", "setup.js"),
-      contextIsolation: true,
-      sandbox: true,
-      nodeIntegration: false,
-      webSecurity: true,
-    },
-  });
-  if (maximized) window.maximize();
-  // The controller may navigate to chat before this load finishes, which aborts it.
-  window.loadURL(SETUP_PAGE_URL).catch(() => {});
-  return window;
-}
 
 /** The menu bar does not scale icons, so macOS gets an 18 point one at twice the pixels. */
 function trayIcon(): NativeImage {
@@ -165,7 +87,7 @@ async function start(): Promise<void> {
   if (process.env.KOHAKU_DESKTOP_DISABLE_GPU === "1") app.disableHardwareAcceleration();
 
   protocol.registerSchemesAsPrivileged([
-    { scheme: REMOTE_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
+    { scheme: REMOTE_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } },
     { scheme: GATEWAY_SCHEME, privileges: { standard: true, secure: true } },
     { scheme: SETUP_SCHEME, privileges: { standard: true, secure: true } },
   ]);
@@ -209,12 +131,6 @@ async function start(): Promise<void> {
   // Before any window (including the gateway picker or remote chat): the saved theme decides `prefers-color-scheme`.
   nativeTheme.themeSource = readThemeChoice(roots);
   let window: BrowserWindow | null = null;
-  const gateways = instance ? new Gateways(() => app.quit(), () => window, gateway) : null;
-  if (gateways?.shouldChoose()) {
-    secondLaunch.attach(() => gateways.reveal());
-    gateways.startRemote();
-    return;
-  }
   const backgrounds = readWindowBackgrounds(join(setupRoot, "theme.json"));
   installThemeBridge({
     ipcMain,
@@ -222,6 +138,12 @@ async function start(): Promise<void> {
     gateway,
     save: (choice) => writeThemeChoice(roots, choice),
   });
+  const gateways = instance ? new Gateways(() => app.quit(), () => window, gateway, backgrounds) : null;
+  if (gateways?.shouldChoose()) {
+    secondLaunch.attach(() => gateways.reveal());
+    gateways.startRemote();
+    return;
+  }
   const microphone = createMicrophone({
     roots,
     systemPreferences,
@@ -237,30 +159,26 @@ async function start(): Promise<void> {
     filePath: join(appRoot, "dist", "preload", "chat.js"),
   });
 
-  const statePath = join(app.getPath("userData"), "window-state.json");
-  window = createWindow(windowSession, statePath, backgrounds);
-  nativeTheme.on("updated", () => {
-    const color = windowBackground(backgrounds, nativeTheme.shouldUseDarkColors);
-    if (window !== null && color !== undefined) window.setBackgroundColor(color);
-  });
-  window.on("closed", () => {
-    window = null;
-  });
-  const saveState = (): void => {
-    if (window !== null) saveWindowState(statePath, window, process.platform);
-  };
-
   // The closures below run only after `controller` exists.
   const quitFlow = createQuitFlow({
     quit: () => controller.quit(),
     exit: (code) => app.exit(code),
   });
-  const lifecycle = new WindowLifecycle({
-    getWindow: () => window,
-    platform: process.platform,
+  const desktop = createDesktopWindow({
+    session: windowSession,
+    preload: "setup",
+    gateway,
+    backgrounds,
+    quit: () => controller.quit(),
+    isQuitting: () => quitFlow.confirmed,
     trayAvailable: () => controller.trayAvailable,
     setWindowOpen: (open) => controller.setWindowOpen(open),
+    requestMicrophone: () => microphone.requestOnFirstChat(),
   });
+  window = desktop.window;
+  window.on("closed", () => { window = null; });
+  // The controller may navigate to chat before this load finishes.
+  void window.loadURL(SETUP_PAGE_URL).catch(() => {});
   let tray: AppTray | null = null;
   const browserRuntime = createBrowserRuntime({
     gateway,
@@ -283,13 +201,13 @@ async function start(): Promise<void> {
   };
   const host = createElectronHost({
     getWindow: () => window,
-    lifecycle,
+    lifecycle: desktop.lifecycle,
     isRunning: () => controller.snapshot().state === "running",
     clearGateway: () => controllerGateway.clear(),
     setTrayStatus: (label, visible) => tray?.setStatus(label, visible),
     exit: (code) => {
       tray?.destroy();
-      saveState();
+      desktop.saveState();
       void browserRuntime.shutdown();
       quitFlow.exit(code);
     },
@@ -333,32 +251,6 @@ async function start(): Promise<void> {
     });
     controller.refreshTrayLabel();
   }
-  installQuitShortcut(window.webContents, process.platform, () => controller.quit());
-  installZoomShortcuts(window.webContents, process.platform);
-  installEditContextMenu(window.webContents, (template) => {
-    if (window !== null) Menu.buildFromTemplate(template).popup({ window });
-  });
-  installPageLoadHooks(window.webContents, {
-    gateway,
-    platform: process.platform,
-    env: process.env,
-    requestMicrophone: () => microphone.requestOnFirstChat(),
-  });
-  if (useWindowControlsOverlay) {
-    const contents = window.webContents;
-    contents.on("dom-ready", () => {
-      const url = URL.parse(contents.getURL());
-      if (url && isGatewayPage(url, gateway.current)) {
-        void contents.insertCSS(LEGACY_TITLE_BAR_CSS).catch(() => {});
-      }
-    });
-  }
-
-  installHideOnClose(window, {
-    isQuitting: () => quitFlow.confirmed,
-    saveState,
-    hide: () => lifecycle.hide(),
-  });
   // Cmd+Q, the Dock's Quit and signals go through the controller, which stops a managed
   // gateway and then exits. An unconfirmed stop keeps the app running.
   app.on("before-quit", quitFlow.beforeQuit);

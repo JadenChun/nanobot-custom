@@ -998,3 +998,60 @@
     --tw-exit-rotate: 0 !important;
   }
 }
+
+/* macOS places all native controls on the left. Share their row with chat. */
+#desktop-title-bar:has([data-mac-layout]) {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 40;
+  background: transparent;
+  pointer-events: none;
+  -webkit-app-region: no-drag;
+}
+#desktop-title-bar:has([data-mac-layout]) + #root {
+  height: 100%;
+}
+#desktop-title-bar [data-mac-layout] {
+  width: fit-content;
+  pointer-events: auto;
+  -webkit-app-region: drag;
+}
+#desktop-title-bar [data-mac-layout] img {
+  display: none;
+}
+#desktop-title-bar [data-mac-layout="settings"] {
+  width: 100%;
+}
+[data-mac-sidebar] > div:first-child {
+  padding-top: var(--desktop-title-bar-height);
+}
+#desktop-title-bar:has([data-mac-layout="chat"]) + #root main {
+  border-top: 0;
+}
+#desktop-title-bar:has([data-mac-layout="chat"]) + #root [data-testid="thread-header"] {
+  min-height: max(44px, var(--desktop-title-bar-height));
+  flex-shrink: 0;
+  padding-left: calc(env(titlebar-area-x, 80px) + 48px);
+  -webkit-app-region: drag;
+  user-select: none;
+}
+#desktop-title-bar:has([data-mac-layout="chat"]) + #root [data-testid="thread-header"] :is(button, a, input, [role="button"], [tabindex]) {
+  -webkit-app-region: no-drag;
+}
+@media (min-width: 900px) {
+  #desktop-title-bar:has([data-mac-layout="chat"]) + #root [data-mac-sidebar="open"] ~ main [data-testid="thread-header"] {
+    padding-left: 12px;
+  }
+  #desktop-title-bar:has([data-mac-layout="chat"]) + #root [data-mac-sidebar="rail"] ~ main [data-testid="thread-header"] {
+    padding-left: calc(env(titlebar-area-x, 80px) + 48px - 56px);
+  }
+}
+#desktop-title-bar:has([data-mac-layout="settings"]) + #root aside.bg-settings-surface {
+  padding-top: calc(var(--desktop-title-bar-height) + 6px);
+}
+@media (min-width: 1024px) {
+  #desktop-title-bar:has([data-mac-layout="settings"]) + #root .bg-settings-canvas:has(> [data-settings-section]) {
+    border-left: 1px solid hsl(var(--sidebar-border) / .7);
+    border-top-left-radius: 12px;
+  }
+}

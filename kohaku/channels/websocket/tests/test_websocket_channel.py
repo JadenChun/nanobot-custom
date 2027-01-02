@@ -6947,7 +6947,8 @@ async def test_remote_owner_full_message_requires_own_device_consent(
         gateway=_basic_handler(bus, session_manager=sessions, workspace_path=default_workspace),
     )
     conn = AsyncMock()
-    _authenticate_local_webui_connection(channel, conn)
+    # Paired sockets are protocol clients, never members of the local trust set.
+    channel.gateway.endpoint.protocol_connections.add(conn)
     conn.remote_address = ("203.0.113.5", 50123)
     conn.mobile_identity = AccessIdentity(
         "install-a",
@@ -7016,6 +7017,27 @@ async def test_remote_owner_full_message_requires_own_device_consent(
     assert denied["reason"] == "full_access_unavailable"
     assert bus.publish_inbound.await_count == 1
 
+    from kohaku.security.desktop_permissions import full_permission_from_message
+
+    picker = {
+        "type": "message",
+        "chat_id": "remote-owner-full",
+        "content": "/model My preset",
+        "turn_id": f"{WEBUI_SYSTEM_COMMAND_TURN_PREFIX}pick",
+        "webui": True,
+        "live_turn_controls": True,
+    }
+    await channel._dispatch_envelope(conn, "webui-client", picker)
+    assert bus.publish_inbound.await_count == 2
+    control = bus.publish_inbound.await_args.args[0]
+    assert control.workspace_scope.access_mode == "restricted"
+    assert full_permission_from_message(control) is None
+    assert workspaces.scope_for_session_key(key).access_mode == "full"
+
+    await channel._dispatch_envelope(conn, "webui-client", envelope("turn-still-denied"))
+    assert json.loads(conn.send.await_args.args[0])["reason"] == "full_access_unavailable"
+    assert bus.publish_inbound.await_count == 2
+
     current = workspaces._permission_projection(
         key,
         source,
@@ -7035,8 +7057,7 @@ async def test_remote_owner_full_message_requires_own_device_consent(
     )
     assert "error" not in confirmed
     await channel._dispatch_envelope(conn, "webui-client", envelope("turn-b"))
-    assert bus.publish_inbound.await_count == 2
-    from kohaku.security.desktop_permissions import full_permission_from_message
+    assert bus.publish_inbound.await_count == 3
 
     assert full_permission_from_message(bus.publish_inbound.await_args.args[0]) is not None
 

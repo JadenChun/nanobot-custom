@@ -6,10 +6,22 @@ import { setTimeout as delay } from "node:timers/promises";
 export type Profile = {
   id: string;
   origin: string;
+  displayName?: string;
   installation: string;
   privateKey: string;
   stateKey: string;
 };
+
+export function gatewayName(profile: Pick<Profile, "origin" | "displayName">) {
+  const machine = new URL(profile.origin).hostname.split(".")[0]!;
+  return profile.displayName || machine.charAt(0).toUpperCase() + machine.slice(1);
+}
+
+export function normalizeGatewayName(value: unknown) {
+  if (typeof value !== "string" || value.length > 48 || /[\p{Cc}\p{Bidi_Control}]/u.test(value))
+    throw Error("Use a single line of up to 48 characters.");
+  return value.trim();
+}
 
 type Headers = Record<string, string>;
 type Event = {
@@ -85,7 +97,10 @@ export class RemoteClient {
   private requests = new Map<number, Pending>();
   private early = new Map<number, Event>();
   private token = "";
+  private mediaCount = 0;
+  private mediaQueue: Array<() => void> = [];
   private rotating?: Promise<boolean>;
+  private socket?: Promise<number>;
   private state = "starting";
   login = "";
   onEvent: (event: Event) => void = () => {};
@@ -142,9 +157,41 @@ export class RemoteClient {
     if (this.state === "closed" || this.pending.size >= 80 || this.child.stdin.writableNeedDrain)
       return Promise.reject(Error("Transport unavailable or busy"));
     const id = ++this.sequence;
-    const result = this.wait<T>(this.pending, id, 35000);
+    // Media opens have a five-minute native context. Keep the reply correlated
+    // so a late stream ID can still be closed after cancellation.
+    const result = this.wait<T>(this.pending, id, op === "media_open" ? 305000 : 35000);
     this.child.stdin.write(JSON.stringify({ id, op, ...args }) + "\n");
     return result;
+  }
+
+  // Match the native broker's eight stream slots. Gallery loads may fan out
+  // beyond that limit. Hold each slot until native close has completed.
+  async openMedia(path: string, range: string, signal?: AbortSignal) {
+    if (this.mediaCount >= 8) {
+      if (this.mediaQueue.length >= 128) throw Error("Media queue full");
+      await new Promise<void>(resolve => this.mediaQueue.push(resolve));
+    } else {
+      this.mediaCount++;
+    }
+    const release = () => {
+      const next = this.mediaQueue.shift();
+      if (next) next();
+      else this.mediaCount--;
+    };
+    try {
+      if (signal?.aborted) throw Error("Cancelled");
+      const info = await this.call<{ id: number; status: number; headers: Headers }>(
+        "media_open", { token: this.token, request: { path, headers: { Range: range } } },
+      );
+      return {
+        ...info,
+        read: () => this.call<string>("media_read", { target: info.id }),
+        close: () => this.call("media_close", { target: info.id }).finally(release),
+      };
+    } catch (error) {
+      release();
+      throw error;
+    }
   }
 
   private async http(request: object, publish = false) {
@@ -165,7 +212,8 @@ export class RemoteClient {
       path: "/mobile/v1/pair/" + action, method: "GET", headers, native: true, timeout_ms: 20000 });
     const event = await response;
     if (!event.status) throw Error("Gateway unreachable. Check Tailscale and Remote Access.");
-    const result = JSON.parse(Buffer.from(event.body_base64 ?? "", "base64").toString()) as Delivery;
+    if (!event.body_base64) throw Error("Gateway unavailable (HTTP " + event.status + ")");
+    const result = JSON.parse(Buffer.from(event.body_base64, "base64").toString()) as Delivery;
     if (event.status !== 200) throw Error(result.error || "Pairing failed (" + event.status + ")");
     return result;
   }
@@ -204,7 +252,7 @@ export class RemoteClient {
       if (this.login) update("Sign in to the gateway’s tailnet.", true);
       await delay(400);
     }
-    update("Connecting to " + this.profile.origin);
+    update("Connecting to " + gatewayName(this.profile) + "…");
     if (target) {
       const collect = target.challenge ? challengeHeaders(target.challenge) : { "X-Nanobot-Pairing-Code": target.code };
       let result = await this.pairRequest(target.challenge ? "collect" : "code",
@@ -228,6 +276,17 @@ export class RemoteClient {
 
   private auth() { return { Authorization: "Bearer " + this.token }; }
 
+  // A renderer can disappear without running its cleanup. The broker outlives
+  // reloads and owns just one socket, including an in-progress handshake.
+  async retireSocket(target?: number) {
+    const socket = this.socket;
+    if (!socket) return;
+    const id = await socket.catch(() => undefined);
+    if (target !== undefined && target !== id) return;
+    if (this.socket === socket) this.socket = undefined;
+    if (id) await this.call("close", { target: id }).catch(() => undefined);
+  }
+
   async transport(op: string, target: number, data: unknown) {
     switch (op) {
       case "http": {
@@ -241,7 +300,11 @@ export class RemoteClient {
           method: request.method, body_base64: request.bodyBase64, timeout_ms: request.timeoutMs,
           headers: { ...headers, ...this.auth() } }, true)).id;
       }
-      case "open": return this.call("open", { token: this.token });
+      case "open": {
+        const ready = this.retireSocket();
+        this.socket = ready.then(() => this.call<number>("open", { token: this.token }));
+        return this.socket;
+      }
       case "send":
         if (!(data instanceof Uint8Array) || data.length > 37748736) throw Error("Invalid frame");
         return this.call("send", { target, data: Buffer.from(data).toString("base64") });
@@ -249,7 +312,8 @@ export class RemoteClient {
         await this.call("send", { target, data: Buffer.from(JSON.stringify({
           type: "auth_refresh", access_token: this.token })).toString("base64") });
         return true;
-      case "close": case "ping": case "resume": return this.call(op, { target });
+      case "close": return this.retireSocket(target);
+      case "ping": case "resume": return this.call(op, { target });
       case "cancel":
         if (this.requests.has(target)) return this.call("cancel", { target });
         return;

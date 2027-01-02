@@ -32,6 +32,17 @@ function runtime(): MobileRuntime {
 }
 
 describe("mobile media binding", () => {
+  it("keeps desktop playback controls on the paired Electron transport", () => {
+    const instance = runtime();
+    installMobileRuntime(instance);
+    vi.stubGlobal("kohakuGateway", { name: "Fedora", choose: vi.fn() });
+    const { container } = render(
+      <AttachmentTile attachment={{ kind: "video", url: "/api/media/sig/video", name: "clip.mp4" }} />,
+    );
+    expect(container.querySelector("video")).toHaveAttribute("preload", "metadata");
+    expect(instance.request).not.toHaveBeenCalled();
+  });
+
   it("passes browser media URLs through unchanged", () => {
     render(<AttachmentTile attachment={{ kind: "image", url: "/api/media/sig/payload", name: "p.png" }} />);
     expect(screen.getByRole("img").getAttribute("src")).toBe("/api/media/sig/payload");

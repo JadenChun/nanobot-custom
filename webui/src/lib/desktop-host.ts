@@ -43,6 +43,7 @@ declare global {
       shell: "electron";
       platform: string;
       windowControlsOverlay?: boolean;
+      remoteGateway?: boolean;
       /**
        * Saves the theme in the desktop app, which applies it to every page it shows (startup,
        * loading and chat), the window background and the title bar, and keeps it across
@@ -56,6 +57,11 @@ declare global {
 
 export function isDesktopShell(): boolean {
   return typeof window !== "undefined" && window.kohakuDesktop !== undefined;
+}
+
+/** Only a local gateway can drive the Mac or Linux browser host and notifier. */
+export function isLocalDesktopShell(): boolean {
+  return isDesktopShell() && !window.kohakuDesktop?.remoteGateway;
 }
 
 /** Hands the user's theme choice to the desktop app. Does nothing elsewhere. */

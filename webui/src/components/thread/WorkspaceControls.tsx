@@ -44,7 +44,7 @@ import type {
   WorkspacesPayload,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { isMobileRuntimeActive } from "@/lib/mobile-runtime";
+import { isMobileRuntimeActive, isMobileShell } from "@/lib/mobile-runtime";
 import {
   isAbsoluteWorkspacePath,
   projectNameFromPath,
@@ -602,7 +602,7 @@ export function WorkspacePermissionV2Control({
   onDraftModeChange?: (mode: WorkspaceAccessMode) => void;
 }) {
   const { t } = useTranslation();
-  const mobile = isMobileRuntimeActive();
+  const mobile = isMobileShell();
   const reasonId = useId();
   const [optimisticMode, setOptimisticMode] = useState<WorkspaceAccessMode | null>(null);
   const [pending, setPending] = useState(false);
@@ -819,7 +819,7 @@ export function WorkspacePermissionV2Control({
                 onSelect={() => {
                   if (!isFull) {
                     selectFullAccess();
-                  } else if (mobile) {
+                  } else if (isMobileRuntimeActive()) {
                     void changeMode("full");
                   }
                 }}

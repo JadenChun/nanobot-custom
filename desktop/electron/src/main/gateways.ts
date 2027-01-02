@@ -1,12 +1,15 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, powerMonitor, safeStorage, session, shell } from "electron";
+import { app, type BrowserWindow, WebContentsView, dialog, ipcMain, Menu, powerMonitor, safeStorage, session, shell } from "electron";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { deleteChoiceFile, readChoiceFile, writeChoiceFile } from "./choice-file";
 import { installEditContextMenu } from "./context-menu";
-import { applicationMenuTemplate, installQuitShortcut, installZoomShortcuts } from "./lifecycle";
+import { createDesktopWindow } from "./desktop-window";
+import type { WindowBackgrounds } from "./theme";
+import { applicationMenuTemplate } from "./lifecycle";
 import { type GatewayOrigin, REMOTE_SCHEME } from "./navigation";
 import { defaultRoots, preferencePath } from "./preferences";
-import { createProfile, parseTarget, RemoteClient, type Profile } from "./remote-client";
+import { serveRemoteMedia } from "./remote-media";
+import { createProfile, gatewayName, normalizeGatewayName, parseTarget, RemoteClient, type Profile } from "./remote-client";
 import {
   buildRemoteCsp,
   GATEWAY_PICKER_CSP,
@@ -64,8 +67,11 @@ export class Gateways {
       return app.isPackaged && this.selection === null && !existsSync(preferencePath(roots));
     } catch { return false; }
   }
-  private picker?: BrowserWindow;
-  private chat?: BrowserWindow;
+  private picker?: WebContentsView;
+  private pickerHost?: BrowserWindow;
+  private chatProfile?: Profile;
+  private desktop?: ReturnType<typeof createDesktopWindow>;
+  private get chat() { return this.desktop?.window; }
   private connecting?: RemoteClient;
   private client?: RemoteClient;
   private opening = false;
@@ -79,6 +85,7 @@ export class Gateways {
     private readonly quit: () => void,
     private readonly local: () => BrowserWindow | null,
     private readonly gateway: GatewayOrigin,
+    private readonly backgrounds: WindowBackgrounds | null,
   ) {
     ipcMain.on("choose-gateway", event => {
       if (event.senderFrame === event.sender.mainFrame &&
@@ -90,15 +97,29 @@ export class Gateways {
           event.senderFrame.url !== GATEWAY_PICKER_URL) throw Error("Invalid window");
       if (this.switching) return;
       if (action === "list") {
-        const items = [{ id: "", name: "This computer · Local" }];
+        const items = [{ id: "", name: "This computer", host: "Local gateway" }];
         try {
-          for (const item of profiles()) items.push({ id: item.id, name: new URL(item.origin).host });
+          for (const item of profiles()) items.push({ id: item.id, name: gatewayName(item), host: new URL(item.origin).host });
         } catch { this.progress("Unlock your keychain to access saved gateways.", false, false); }
         return {
           active: this.activeId,
-          connected: Boolean(this.activeId ? this.chat : this.local()),
+          connected: Boolean(this.client || this.local()),
           items,
         };
+      }
+      if (action === "dismiss" && (this.client || this.local())) return this.closePicker();
+      if (action === "rename" && !this.connecting) {
+        const items = profiles();
+        const item = items.find(entry => entry.id === value);
+        if (!item) throw Error("Gateway no longer available.");
+        item.displayName = normalizeGatewayName(code);
+        saveProfiles(items);
+        if (item.id === this.chatProfile?.id && this.chat) {
+          this.chatProfile = item;
+          this.chat.setTitle("Kohaku · " + gatewayName(item));
+          this.chat.webContents.send("gateway-name", gatewayName(item));
+        }
+        return true;
       }
       if (action === "login") {
         const login = this.connecting?.login;
@@ -110,18 +131,18 @@ export class Gateways {
         return this.connect(this.activeId);
       }
       if (action === "select") {
-        if (value === this.activeId && (value ? this.chat : this.local())) {
-          this.picker.close();
+        if (value === this.activeId && (value ? this.client : this.local())) {
+          this.closePicker();
           this.reveal();
         } else if (!value) this.switchTo("");
         else return this.connect(value);
       }
       if (action === "pair") return this.connect("", parseTarget(value, code));
-      if (action === "forget" && value && (value !== this.activeId || !this.chat)) {
+      if (action === "forget" && value && (value !== this.activeId || !this.client)) {
         const items = profiles();
         const item = items.find(entry => entry.id === value);
-        if (!item || !this.picker) return;
-        const answer = await dialog.showMessageBox(this.picker, {
+        if (!item || !this.pickerHost) return;
+        const answer = await dialog.showMessageBox(this.pickerHost, {
           message: "Forget " + item.origin + " on this computer?",
           detail: "You’ll need to pair again. Revoke this device on the host to remove its access.",
           buttons: ["Cancel", "Forget"], cancelId: 0,
@@ -153,15 +174,40 @@ export class Gateways {
 
   startRemote() {
     this.opening = !!this.active && !process.argv.includes("--choose-gateway");
-    app.on("before-quit", () => { this.quitting = true; });
+    app.on("before-quit", () => {
+      this.quitting = true;
+      this.desktop?.saveState();
+    });
     gatewayMenu(() => app.quit(), () => this.choose());
     app.on("activate", () => this.reveal());
     app.on("window-all-closed", () => app.quit());
+    // Use the same window for connection progress and the eventual chat.
+    if (this.active) {
+      let profile: Profile | undefined;
+      try { profile = profiles().find(item => item.id === this.active); }
+      catch { /* The picker reports locked storage. */ }
+      if (profile) this.createChat(profile);
+    }
+    if (!this.desktop) {
+      // First launch has no paired session. Keep the picker in the same shell.
+      this.desktop = createDesktopWindow({
+        session: session.fromPartition("gateway-startup"),
+        gateway: this.gateway,
+        backgrounds: this.backgrounds,
+        quit: this.quit,
+        isQuitting: () => this.quitting,
+      });
+    }
     this.choose();
   }
 
   reveal() {
-    const window = this.picker ?? this.chat ?? this.local();
+    if (this.desktop) {
+      this.desktop.lifecycle.reveal();
+      this.picker?.webContents.focus();
+      return;
+    }
+    const window = this.pickerHost ?? this.local();
     window?.show();
     window?.focus();
   }
@@ -184,20 +230,48 @@ export class Gateways {
         csp: GATEWAY_PICKER_CSP,
       }),
     );
-    const picker = this.picker = new BrowserWindow({
-      width: 460, height: 560, minWidth: 360, minHeight: 420, autoHideMenuBar: true,
+    const host = this.pickerHost = this.chat ?? this.local() ?? undefined;
+    if (!host) {
+      pickerSession.protocol.unhandle(GATEWAY_SCHEME);
+      return;
+    }
+    const picker = this.picker = new WebContentsView({
       webPreferences: { session: pickerSession, sandbox: true, contextIsolation: true, nodeIntegration: false,
         preload: join(this.base, "dist/preload/gateways.js") },
     });
-    picker.on("closed", () => {
+    picker.setBackgroundColor("#00000000");
+    const fit = () => {
+      const { width, height } = host.getContentBounds();
+      picker.setBounds({ x: 0, y: 0, width, height });
+    };
+    host.contentView.addChildView(picker);
+    fit();
+    host.on("resize", fit);
+    const closed = () => { if (!picker.webContents.isDestroyed()) picker.webContents.close(); };
+    host.once("closed", closed);
+    picker.webContents.once("destroyed", () => {
+      host.off("resize", fit);
+      host.off("closed", closed);
       pickerSession.protocol.unhandle(GATEWAY_SCHEME);
       this.picker = undefined;
+      this.pickerHost = undefined;
       this.cancel();
       this.discardDraft();
+      if (!host.isDestroyed()) {
+        host.contentView.removeChildView(picker);
+        host.webContents.focus();
+      }
     });
     installEditContextMenu(picker.webContents, template =>
-      Menu.buildFromTemplate(template).popup({ window: picker }));
-    void picker.loadURL(GATEWAY_PICKER_URL);
+      Menu.buildFromTemplate(template).popup({ window: host }));
+    this.reveal();
+    void picker.webContents.loadURL(GATEWAY_PICKER_URL).then(() => {
+      if (this.picker === picker) picker.webContents.focus();
+    });
+  }
+
+  private closePicker() {
+    this.picker?.webContents.close();
   }
 
   private progress(message: string, login = false, busy = true) {
@@ -240,7 +314,7 @@ export class Gateways {
         saveProfiles([...items, profile]);
         this.draft = undefined;
       }
-      if (this.active !== profile.id) {
+      if (this.chatProfile?.id !== profile.id) {
         attempt.stop();
         this.switchTo(profile.id);
       } else {
@@ -251,6 +325,7 @@ export class Gateways {
     } catch (error) {
       if (this.connecting !== attempt && this.client !== attempt) return;
       this.cancel();
+      if (this.client === attempt) this.client = undefined;
       attempt.stop();
       throw error;
     }
@@ -265,7 +340,8 @@ export class Gateways {
     this.quit();
   }
 
-  private async showChat(profile: Profile) {
+  private createChat(profile: Profile) {
+    this.chatProfile = profile;
     const partition = session.fromPartition("remote-" + profile.id);
     const root = app.isPackaged ? join(this.base, "web") : resolve(this.base, "../../kohaku/web/dist");
     const host = new URL(profile.origin).host;
@@ -275,52 +351,57 @@ export class Gateways {
     if (partition.protocol.isProtocolHandled(scheme)) {
       partition.protocol.unhandle(scheme);
     }
-    partition.protocol.handle(scheme, request =>
-      serveSchemeFile({
-        scheme,
-        host,
-        root,
-        requestUrl: request.url,
-        method: request.method,
-        csp,
-      }),
-    );
-    const chat = this.chat = new BrowserWindow({
-      width: 1120, height: 780, minWidth: 480, minHeight: 380,
-      title: "Kohaku · " + host, webPreferences: { session: partition, sandbox: true,
-        contextIsolation: true, nodeIntegration: false, preload: join(this.base, "dist/preload/remote.js") },
-    });
-    installZoomShortcuts(chat.webContents, process.platform);
-    installQuitShortcut(chat.webContents, process.platform, () => app.quit());
-    installEditContextMenu(chat.webContents, template => {
-      if (!chat.isDestroyed()) Menu.buildFromTemplate(template).popup({ window: chat });
-    });
-    const client = this.client!;
-    client.onEvent = event => {
-      if (!chat.isDestroyed()) chat.webContents.send("gateway-event", event);
-    };
-    client.onFailure = () => {
-      if (!this.switching && !this.quitting && !chat.isDestroyed()) {
-        this.choose();
-        chat.destroy();
+    partition.protocol.handle(scheme, request => {
+      if (new URL(request.url).pathname.startsWith("/api/media/")) {
+        return serveRemoteMedia(request, host, this.client);
       }
-    };
-    chat.on("close", event => {
-      if (!this.quitting && process.platform === "darwin") {
-        event.preventDefault();
-        chat.hide();
-      }
+      return serveSchemeFile({
+        scheme, host, root, requestUrl: request.url, method: request.method, csp,
+      });
+    });
+    this.desktop = createDesktopWindow({
+      session: partition,
+      preload: "remote",
+      title: "Kohaku · " + gatewayName(profile),
+      gateway: this.gateway,
+      backgrounds: this.backgrounds,
+      quit: this.quit,
+      isQuitting: () => this.quitting,
+    });
+    const chat = this.desktop.window;
+    chat.webContents.on("did-navigate", () => { void this.client?.retireSocket(); });
+    chat.webContents.on("render-process-gone", () => { void this.client?.retireSocket(); });
+    chat.on("page-title-updated", event => event.preventDefault());
+    chat.webContents.on("did-finish-load", () => {
+      if (this.chatProfile) chat.webContents.send("gateway-name", gatewayName(this.chatProfile));
     });
     chat.on("closed", () => {
       this.gateway.clear();
       partition.protocol.unhandle(scheme);
-      this.chat = undefined;
+      this.desktop = undefined;
+      this.client?.stop();
       this.client = undefined;
-      client.stop();
     });
     chat.on("show", () => chat.webContents.send("gateway-resume"));
+  }
+
+  private async showChat(profile: Profile) {
+    if (!this.chat) throw Error("Gateway window closed");
+    const chat = this.chat;
+    const host = new URL(profile.origin).host;
+    const client = this.client!;
+    client.onEvent = event => {
+      if (this.client === client && !chat.isDestroyed()) chat.webContents.send("gateway-event", event);
+    };
+    client.onFailure = () => {
+      if (this.client === client && !this.switching && !this.quitting && !chat.isDestroyed()) {
+        this.client = undefined;
+        this.choose();
+        this.picker?.webContents.send("gateway-disconnected");
+      }
+    };
     this.gateway.allow(new URL(`${scheme}://${host}/`));
     await chat.loadURL(`${scheme}://${host}/index.html`);
-    this.picker?.close();
+    if (this.client === client) this.closePicker();
   }
 }

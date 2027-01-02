@@ -35,7 +35,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { isMobileRuntimeActive } from "@/lib/mobile-runtime";
+import { isMobileShell } from "@/lib/mobile-runtime";
 import { cn } from "@/lib/utils";
 
 interface SettingsNavItem {
@@ -239,7 +239,7 @@ export function SettingsSidebar({
         </SidebarSelectionHighlight>
       </nav>
 
-      {isMobileRuntimeActive() && onLogout ? (
+      {isMobileShell() && onLogout ? (
         <div className="mt-2 block pt-2 lg:mt-auto lg:pt-4">
           <Button
             type="button"

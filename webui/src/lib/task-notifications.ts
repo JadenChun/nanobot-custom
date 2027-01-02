@@ -9,7 +9,7 @@
  */
 import type { TFunction } from "i18next";
 
-import { isDesktopShell } from "@/lib/desktop-host";
+import { isDesktopShell, isLocalDesktopShell } from "@/lib/desktop-host";
 import type { TaskNotificationEvent } from "@/lib/kohaku-client";
 import { resolveModelRequestFailureCopy } from "@/lib/model-request-failure";
 
@@ -65,12 +65,12 @@ if (typeof window !== "undefined") {
 }
 
 export function taskNotificationsSupported(): boolean {
-  if (isDesktopShell() || mobileBridge()?.notify) return true;
+  if (isLocalDesktopShell() || mobileBridge()?.notify) return true;
   return typeof Notification !== "undefined";
 }
 
 export async function requestTaskNotificationPermission(): Promise<boolean> {
-  if (isDesktopShell()) return true;
+  if (isLocalDesktopShell()) return true;
   const bridge = mobileBridge();
   if (bridge?.requestPermission) {
     try {
@@ -165,7 +165,7 @@ export async function showTaskNotification({
   const body = event ? buildTaskNotificationBody(event, t) : t("settings.rows.testNotificationBody");
   const tag = chatId ? `nanobot-turn-${chatId}` : "kohaku-test";
   try {
-    if (isDesktopShell()) {
+    if (isLocalDesktopShell()) {
       if (!requestMutation) return false;
       if (event?.kind === "recovery" && event.status !== "failed") return false;
       if (event?.kind === "turn_end" && event.outcome && !["completed", "failed"].includes(event.outcome)) return false;

@@ -54,7 +54,7 @@ import {
 import { useTranslation } from "react-i18next";
 
 import { Button } from "@/components/ui/button";
-import { isMobileRuntimeActive } from "@/lib/mobile-runtime";
+import { isMobileRuntimeActive, isMobileShell } from "@/lib/mobile-runtime";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -1331,7 +1331,7 @@ export function ThreadComposer({
   const hasStopAction = isStreaming || stopAvailable;
   const mobileRuntimeActive = isMobileRuntimeActive();
   const isNarrowViewport = useMediaQuery("(max-width: 639px)");
-  const mobileComposer = mobileRuntimeActive || isNarrowViewport;
+  const mobileComposer = isMobileShell() || isNarrowViewport;
   const composerChromeHidden = useThreadComposerChromeHidden();
   const [value, setValue] = useState("");
   const [selectedSessionMentions, setSelectedSessionMentions] = useState<SessionMention[]>([]);
@@ -1368,7 +1368,7 @@ export function ThreadComposer({
     () => new Set(),
   );
   const hasTouchPrimaryPointer = useMediaQuery("(hover: none) and (pointer: coarse)");
-  const multilineEnter = mobileRuntimeActive || hasTouchPrimaryPointer;
+  const multilineEnter = isMobileShell() || hasTouchPrimaryPointer;
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);

@@ -11,7 +11,7 @@ import {
   BROWSER_PLACE_CHANNEL,
   type BrowserEvent,
 } from "../shared/browser";
-import { isThemeChoice, THEME_CHANNEL } from "../shared/theme";
+import { desktopBridge } from "./desktop";
 import { preloadBridge } from "./bridge-origin";
 
 type Fields = Record<string, unknown>;
@@ -32,12 +32,7 @@ if (preloadBridge(location.origin) === "desktop") {
   contextBridge.exposeInMainWorld(
     "kohakuDesktop",
     Object.freeze({
-      shell: "electron",
-      platform: process.platform,
-      windowControlsOverlay: process.platform === "linux" || process.platform === "darwin",
-      setTheme: (theme: unknown) => {
-        if (isThemeChoice(theme)) ipcRenderer.send(THEME_CHANNEL, theme);
-      },
+      ...desktopBridge,
       browser: Object.freeze({
         available: (): Promise<boolean> =>
           ipcRenderer.invoke(BROWSER_AVAILABLE_CHANNEL).then((value) => value === true),

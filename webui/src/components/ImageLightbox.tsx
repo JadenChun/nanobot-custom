@@ -10,7 +10,7 @@ import { useMobileBack } from "@/hooks/useMobileBack";
 import { copyTextToClipboard } from "@/lib/clipboard";
 import { mediaLink } from "@/lib/media-links";
 import { useMobileMediaUrl } from "@/lib/mobile-media";
-import { isMobileRuntimeActive } from "@/lib/mobile-runtime";
+import { isMobileShell } from "@/lib/mobile-runtime";
 import { cn } from "@/lib/utils";
 import type { UIImage } from "@/lib/types";
 
@@ -48,7 +48,7 @@ export function ImageLightbox({
   const { t } = useTranslation();
   const open = index !== null;
   const total = images.length;
-  const touchFirst = isMobileRuntimeActive();
+  const touchFirst = isMobileShell();
   const current = index !== null ? images[index] : null;
   const resolvedCurrent = useMobileMediaUrl(current?.url);
   const stripRef = useRef<HTMLDivElement | null>(null);
@@ -449,7 +449,7 @@ function LightboxSlide({ image, active }: { image: UIImage | null; active: boole
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const src = image?.url;
   const video = image?.kind === "video";
-  const mobile = isMobileRuntimeActive();
+  const mobile = isMobileShell();
   if (video && mobile) {
     const label = image?.name ?? t("message.videoAttachment", { defaultValue: "Video attachment" });
     return (

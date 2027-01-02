@@ -1,9 +1,22 @@
 import { contextBridge, ipcRenderer } from "electron";
+import { desktopBridge } from "./desktop";
 
-if (process.isMainFrame && location.protocol === "kohaku-remote:") {
+if (process.isMainFrame && location.protocol === "kohaku-remote:" && location.pathname === "/index.html") {
+  contextBridge.exposeInMainWorld("kohakuDesktop", { ...desktopBridge, remoteGateway: true });
   const call = (op: string, id = 0, data?: unknown) => ipcRenderer.invoke("gateway-client", op, id, data);
+  let name = location.hostname.split(".")[0]!;
+  const listeners = new Set<(name: string) => void>();
+  ipcRenderer.on("gateway-name", (_, value: string) => {
+    name = value;
+    for (const listener of listeners) listener(name);
+  });
   contextBridge.exposeInMainWorld("kohakuGateway", {
-    name: location.host,
+    name,
+    onName: (listener: (name: string) => void) => {
+      listeners.add(listener);
+      listener(name);
+      return () => { listeners.delete(listener); };
+    },
     choose: () => ipcRenderer.send("choose-gateway"),
   });
   contextBridge.exposeInMainWorld("nanobotMobileTransport", {

@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   createProfile,
+  gatewayName,
+  normalizeGatewayName,
   parseTarget,
   proofHeaders,
   RemoteClient,
@@ -15,6 +17,21 @@ afterEach(() => {
   while (tempDirs.length > 0) {
     rmSync(tempDirs.pop()!, { recursive: true, force: true });
   }
+});
+
+describe("gateway display names", () => {
+  it("uses the device label for existing profiles and supports a local alias", () => {
+    const profile = { origin: "https://fedora.example.ts.net:8443" };
+    expect(gatewayName(profile)).toBe("Fedora");
+    expect(gatewayName({ ...profile, displayName: normalizeGatewayName("  Office PC  ") })).toBe("Office PC");
+    expect(gatewayName({ ...profile, displayName: normalizeGatewayName("  ") })).toBe("Fedora");
+  });
+
+  it("rejects invalid display names", () => {
+    for (const value of [null, "a".repeat(49), "a\nb", "a\u202eb"]) {
+      expect(() => normalizeGatewayName(value)).toThrow();
+    }
+  });
 });
 
 describe("parseTarget", () => {
@@ -117,6 +134,9 @@ const crypto = require("node:crypto");
 const mode = ${JSON.stringify(mode)};
 let cfg = null;
 let polled = false;
+let activeSocket = 0;
+let nextSocket = 42;
+const streams = new Set();
 const emit = (o) => process.stdout.write(JSON.stringify(o) + "\\n");
 const rl = readline.createInterface({ input: process.stdin });
 rl.on("line", (line) => {
@@ -128,6 +148,12 @@ rl.on("line", (line) => {
     return;
   }
   const { id, op, request } = msg;
+  if (op === "media_open") {
+    if (streams.size >= 8 || msg.token !== "tok-recover") return emit({ id, error: "media refused" });
+    streams.add(id);
+    return emit({ id, value: { id, status: 200, headers: {} } });
+  }
+  if (op === "media_close") streams.delete(msg.target);
   if (op === "http") {
     emit({ id, value: id });
     const reqOp = request.operation;
@@ -188,7 +214,14 @@ rl.on("line", (line) => {
     emit({ event: { type: "http_response", request_id: id, status: 200, body_base64: Buffer.from(JSON.stringify(body)).toString("base64") } });
     return;
   }
-  emit({ id, value: op === "open" ? 42 : true });
+  if (op === "open") {
+    if (activeSocket) return emit({ id, error: "operation already in progress" });
+    activeSocket = nextSocket++;
+    return emit({ id, value: activeSocket });
+  }
+  if (op === "close" && msg.target === activeSocket) activeSocket = 0;
+  if (op === "send" && msg.target !== activeSocket) return emit({ id, error: "wrong socket" });
+  emit({ id, value: true });
 });
 `,
       { mode: 0o755 },
@@ -212,11 +245,42 @@ rl.on("line", (line) => {
     expect(await client.transport("send", 42, new TextEncoder().encode("hi"))).toBe(true);
     expect(await client.transport("auth", 42, null)).toBe(true);
     expect(await client.transport("resume", 0, null)).toBe(true);
+    // Reload without a renderer close, then a late close from the old page.
+    expect(await client.transport("open", 0, null)).toBe(43);
+    await client.transport("close", 42, null);
+    expect(await client.transport("send", 43, new Uint8Array([1]))).toBe(true);
+    const opening = client.transport("open", 0, null);
+    const retiring = client.retireSocket();
+    expect(await opening).toBe(44);
+    await retiring;
+    expect(await client.transport("open", 0, null)).toBe(45);
     expect(await client.transport("cancel", 9999, null)).toBeUndefined();
 
     client.stop();
     expect(failed).toBe(1);
     await expect(client.transport("open", 0, null)).rejects.toThrow();
+  });
+
+  it("queues gallery requests behind native streams and skips cancelled reads", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "kohaku-media-"));
+    tempDirs.push(dir);
+    const profile = createProfile(parseTarget("https://box.tailnet.ts.net", "12345678"));
+    const client = new RemoteClient(profile, writeMockBroker(dir, "recover"), dir);
+    try {
+      await client.connect(() => {});
+      const path = "/mobile/v1/media/sig/payload";
+      const batch = await Promise.all(Array.from({ length: 8 }, () => client.openMedia(path, "")));
+      const abort = new AbortController();
+      const cancelled = expect(client.openMedia(path, "", abort.signal)).rejects.toThrow("Cancelled");
+      abort.abort();
+      const waiting = client.openMedia(path, "");
+      await batch.shift()!.close();
+      await cancelled;
+      batch.push(await waiting);
+      await Promise.all(batch.map(stream => stream.close()));
+    } finally {
+      client.stop();
+    }
   });
 
   it("pairs by link with poll and device proof", async () => {

@@ -3,7 +3,8 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; form-action 'none'">
 <title>Gateways</title><link rel="stylesheet" href="style.css"></head>
 <body>
-<h1>Choose a gateway</h1>
+<main role="dialog" aria-modal="true" aria-labelledby="heading">
+<header><h1 id="heading">Choose a gateway</h1><button hidden id="close" aria-label="Close">×</button></header>
 <p>Chats, files and models belong to the selected gateway.</p>
 <div id="list"></div>
 <details id="add"><summary>＋ Add a remote gateway</summary>
@@ -16,4 +17,5 @@
 <p id="message" role="status"></p>
 <button hidden id="login" class="primary">Sign in to Tailscale</button>
 <button hidden id="cancel">Cancel</button>
+</main>
 <script src="picker.js"></script></body></html>

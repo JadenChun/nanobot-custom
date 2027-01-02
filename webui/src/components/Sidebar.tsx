@@ -1,6 +1,7 @@
 import {
   type ReactNode,
   type RefObject,
+  useEffect,
   useRef,
   useState,
 } from "react";
@@ -39,7 +40,11 @@ import { cn } from "@/lib/utils";
 
 declare global {
   interface Window {
-    kohakuGateway?: { name: string; choose(): void };
+    kohakuGateway?: {
+      name: string;
+      choose(): void;
+      onName?(listener: (name: string) => void): () => void;
+    };
   }
 }
 
@@ -115,6 +120,9 @@ function newChatShortcutLabel(): string {
 
 export function Sidebar(props: SidebarProps) {
   const { t } = useTranslation();
+  const gateway = typeof window === "undefined" ? undefined : window.kohakuGateway;
+  const [gatewayName, setGatewayName] = useState(gateway?.name);
+  useEffect(() => gateway?.onName?.(setGatewayName), [gateway]);
   const [menuPortalContainer, setMenuPortalContainer] =
     useState<HTMLElement | null>(null);
   const collapsed = Boolean(props.collapsed);
@@ -208,18 +216,19 @@ export function Sidebar(props: SidebarProps) {
           collapsed && "flex w-14 flex-col items-center px-0",
         )}
       >
-        {typeof window !== "undefined" && window.kohakuGateway && (
+        {gateway && (
           <button
             type="button"
             data-testid="sidebar-gateway-button"
-            title={window.kohakuGateway.name}
+            title={gatewayName}
             aria-label={t("sidebar.gateway", { defaultValue: "Choose gateway" })}
             className={cn("flex h-9 w-full items-center gap-2 rounded-lg px-3 text-sm hover:bg-sidebar-accent",
               collapsed && "justify-center px-0")}
-            onClick={() => window.kohakuGateway?.choose()}
+            aria-haspopup="dialog"
+            onClick={() => gateway.choose()}
           >
             <Server size={16} className="shrink-0" />
-            {!collapsed && <><span className="flex-1 truncate text-left">{window.kohakuGateway.name}</span>
+            {!collapsed && <><span className="flex-1 truncate text-left">{gatewayName}</span>
               <ChevronDown size={14} /></>}
           </button>
         )}

@@ -1234,6 +1234,8 @@ function Shell({
   const showHostChrome = !desktopTitleBar
     && !isMobileRuntimeActive() && isNativeRuntime(effectiveRuntimeSurface);
   const showMainSidebar = view !== "settings";
+  const macWindow = desktopTitleBar && window.kohakuDesktop?.platform === "darwin";
+  const macLayout = macWindow && (view === "chat" || view === "settings") ? view : undefined;
 
   const navigate = useCallback(
     (route: ShellRoute, options?: { replace?: boolean }) => {
@@ -2822,7 +2824,13 @@ function Shell({
       <TooltipProvider>
       {board && <BoardAlarmSync />}
       {desktopTitleBar ? createPortal(
-        <div className="flex h-full items-center gap-1 pl-2">
+        <div
+          data-mac-layout={macLayout}
+          className="flex h-full items-center gap-1 pl-2"
+          style={macLayout === "chat" && sidebarDocked && hostSidebarOpen
+            ? { width: "calc(" + hostSidebarWidth + "px - env(titlebar-area-x, 80px))" }
+            : undefined}
+        >
           <img
             src="/brand/kohaku_notification_badge.png"
             alt={t("app.brand")}
@@ -2887,6 +2895,7 @@ function Shell({
           {/* Host sidebar: in normal flow, so the thread area width stays honest. */}
           {showMainSidebar ? (
             <aside
+              data-mac-sidebar={macLayout === "chat" ? (hostSidebarOpen ? "open" : "rail") : undefined}
               data-testid="host-sidebar-flow"
               className={cn(
                 "relative z-20 hidden shrink-0 overflow-hidden min-[900px]:block",
@@ -3076,7 +3085,7 @@ function Shell({
                 hideSidebarToggleForHostChrome
                 hideSidebarToggle={Boolean(desktopTitleBar)}
                 hideHeader={false}
-                hideHeaderIdentity
+                hideHeaderIdentity={!macLayout}
                 hidePromptRail
                 composerInputAriaLabel={activeSession
                   ? t("thread.composer.inputAriaFor", { title: headerTitle })

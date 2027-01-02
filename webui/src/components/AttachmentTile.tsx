@@ -7,7 +7,7 @@ import { MobileVideoPlayer } from "@/components/MobileVideoPlayer";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { VideoPlayer } from "@/components/VideoPlayer";
 import { useMediaSource } from "@/lib/mobile-media";
-import { isMobileRuntimeActive } from "@/lib/mobile-runtime";
+import { isMobileShell } from "@/lib/mobile-runtime";
 import { cn } from "@/lib/utils";
 import type { UIMediaAttachment } from "@/lib/types";
 
@@ -93,7 +93,7 @@ export function AttachmentTile({ attachment, className, inline = false, variant 
 
   if (attachment.kind === "video" && hasUrl) {
     const videoLabel = attachment.name ? `${label}: ${attachment.name}` : label;
-    const mobile = isMobileRuntimeActive();
+    const mobile = isMobileShell();
     return (
       <AttachmentFrame
         attachment={attachment}
@@ -226,9 +226,9 @@ function AttachmentFrame({
     "border border-border/60 bg-muted/40",
     attachment.kind === "image" && "bg-background/85",
     // The desktop player sizes itself to the clip; the mobile player fills the frame.
-    attachment.kind === "video" && isMobileRuntimeActive() && "w-[min(100%,32rem)]",
+    attachment.kind === "video" && isMobileShell() && "w-[min(100%,32rem)]",
     variant === "compact" && "my-1 rounded-xl shadow-none",
-    variant === "compact" && attachment.kind === "video" && isMobileRuntimeActive() && "w-[min(100%,20rem)]",
+    variant === "compact" && attachment.kind === "video" && isMobileShell() && "w-[min(100%,20rem)]",
     className,
   );
   const bodyClassName = "block max-w-full";

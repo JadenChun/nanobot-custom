@@ -1,17 +1,26 @@
-:root {color-scheme:light dark; font: 14px system-ui; background:Canvas; color:CanvasText}
-body {margin:26px}
-h1 {font-size:22px; letter-spacing:-.5px; margin:0}
-p {line-height:1.5; opacity:.78; margin:9px 0 18px}
-button, input, summary {font:inherit; color:inherit; border:1px solid #8885; border-radius:9px; background:transparent; padding:10px 12px}
-button, summary {cursor:pointer; font-weight:500}
-button:hover, summary:hover {background:#8882}
-button:disabled {opacity:.6; cursor:default}
-div.row {display:flex; gap:6px; margin-bottom:8px}
-.row button:first-child {flex:1; text-align:left; overflow-wrap:anywhere}
-.active {background:#438cf51c; border-color:#438cf5}
-summary {list-style:none; text-align:center}
-details {margin-top:14px}
-input {display:block; box-sizing:border-box; width:100%; margin:6px 0 14px}
-.primary {background:#2362d0; color:white; border-color:transparent}
+:root {color-scheme:light dark; font:14px system-ui; color:CanvasText; --line:#8884; --accent:light-dark(#2259b9,#90baff)}
+body {margin:0; height:100dvh; display:grid; place-items:center; background:light-dark(#11182750,#0008)}
+main {box-sizing:border-box; width:min(440px,100% - 32px); max-height:calc(100dvh - 32px); overflow:auto; padding:20px; background:Canvas; border:1px solid var(--line); border-radius:18px; box-shadow:0 16px 60px #0003}
+header,.row {display:flex; align-items:center; gap:6px}
+h1 {font-size:18px; letter-spacing:-.35px; margin:0; flex:1}
+p {line-height:1.5; opacity:.72; margin:6px 0 16px; font-size:13px}
+button,input,summary {font:inherit; color:inherit; border:0; border-radius:8px; background:transparent; padding:9px 10px}
+button,summary {cursor:pointer; font-weight:500}
+button:hover,summary:hover {background:#8882}
+button:disabled {opacity:.55; cursor:default}
+#close {padding:0; width:28px; height:28px; font-size:21px; line-height:1}
+.row {border-radius:10px; margin-bottom:4px; padding:3px}
+.row.active {background:light-dark(#2362d012,#90baff18); color:var(--accent)}
+.row button:first-child {flex:1; min-width:0; text-align:left}
+.row button:not(:first-child) {font-size:12px; padding:7px}
+.row span,.row small {display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.row small {margin-top:3px; font-weight:400; opacity:.7}
+.row input {min-width:0; margin:0}
+summary {list-style:none; color:var(--accent)}
+summary::-webkit-details-marker {display:none}
+details {border-top:1px solid var(--line); margin-top:12px; padding-top:10px}
+input {display:block; box-sizing:border-box; width:100%; margin:6px 0 14px; border:1px solid var(--line)}
+.primary {background:#2362d0; color:white}
 .primary:hover {background:#194ea9}
-#message {font-weight:500; opacity:1; overflow-wrap:anywhere}
+#message {font-weight:500; opacity:1; overflow-wrap:anywhere; margin:12px 0 4px}
+#message:empty {display:none}

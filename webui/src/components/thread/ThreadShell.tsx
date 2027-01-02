@@ -107,8 +107,8 @@ import {
   isCliAppsPayload,
 } from "@/lib/cli-app-events";
 import { NewTabPanel } from "./NewTabPanel";
-import { desktopBrowserApi, isDesktopShell } from "@/lib/desktop-host";
-import { isMobileRuntimeActive, mobileOwnerCapability } from "@/lib/mobile-runtime";
+import { desktopBrowserApi, isLocalDesktopShell } from "@/lib/desktop-host";
+import { isMobileRuntimeActive, isMobileShell, mobileOwnerCapability } from "@/lib/mobile-runtime";
 import {
   MCP_PRESETS_CHANGED_EVENT,
   installedMcpPresetsFromPayload,
@@ -2116,7 +2116,7 @@ export function ThreadShell({
   // The agent's browser: native view on Desktop with bridge, stream-only elsewhere.
   const { gatewayAvailable: browserGatewayAvailable, views: browserViews } = useBrowserViews();
   const desktopBrowserAvailable = useDesktopBrowserAvailable(browserGatewayAvailable);
-  const browserAvailable = isDesktopShell() ? desktopBrowserAvailable : browserGatewayAvailable;
+  const browserAvailable = isLocalDesktopShell() ? desktopBrowserAvailable : browserGatewayAvailable;
   const browserView = browserAvailable && historyKey
     ? browserViews.find((candidate) => candidate.session_key === historyKey) ?? null
     : null;
@@ -2145,10 +2145,10 @@ export function ThreadShell({
     ?? availableInspectorEntries[0]?.key
     ?? null;
   const sessionDrawer = Boolean(
-    historyKey && (isMobileRuntimeActive() || (shellWidth > 0 && shellWidth < 640)),
+    historyKey && (isMobileShell() || (shellWidth > 0 && shellWidth < 640)),
   );
   const processSheet = (inspectorTab === "processes" || inspectorTab?.startsWith("process:") === true)
-    && isMobileRuntimeActive();
+    && isMobileShell();
   const inspectorDocked = !sessionDrawer && !processSheet && shellWidth >= MIN_INSPECTOR_DOCK_WIDTH;
   const standaloneModal = !inspectorDocked && !sessionDrawer;
   const inspectorVisible = !inspectorCollapsed && (inspectorDocked || composerActive);
@@ -2360,7 +2360,7 @@ export function ThreadShell({
     && inspectorDocked
     && composerActive
     && !composerNeedsAttention
-    && !isMobileRuntimeActive();
+    && !isMobileShell();
   const fullView = fullViewRequested && fullViewAvailable;
   useEffect(() => {
     if (fullViewRequested && !fullViewAvailable) setFullViewRequested(false);
@@ -4069,7 +4069,7 @@ export function ThreadShell({
   );
   const sessionSummaryAvailable = Boolean(historyKey);
   const sessionSummaryGutterAvailable = sessionSummaryAvailable
-    && !isMobileRuntimeActive()
+    && !isMobileShell()
     && columnLayout.railFits
     && !inspectorModal;
   // With no explicit choice the card shows wherever it fits.
@@ -5232,7 +5232,7 @@ export function ThreadShell({
         tabs={inspectorTabs}
         selected={inspectorTab}
         containerWidth={shellWidth}
-        reserveSummary={sessionSummaryAvailable && !isMobileRuntimeActive() && sessionSummaryPreference !== "hidden"}
+        reserveSummary={sessionSummaryAvailable && !isMobileShell() && sessionSummaryPreference !== "hidden"}
         forceSheet={processSheet}
         visible={inspectorVisible}
         headerActions={rightPanelActionsInInspector ? generatedAssetsAction : undefined}

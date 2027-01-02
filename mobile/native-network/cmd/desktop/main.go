@@ -21,6 +21,24 @@ type command struct {
 
 func run(core *broker.Core, cmd command) (any, error) {
 	switch cmd.Op {
+	case "media_open":
+		id, err := core.OpenDesktopMediaStream(cmd.Request.Path, cmd.Request.Headers["Range"], cmd.Token)
+		if err != nil {
+			return nil, err
+		}
+		info := core.MediaStreamInfo(id)
+		info["id"] = id
+		return info, nil
+	case "media_read":
+		buf := make([]byte, 128<<10)
+		n := core.ReadMediaStream(cmd.Target, buf)
+		if n < 0 {
+			return nil, broker.ErrUnavailable
+		}
+		return buf[:n], nil
+	case "media_close":
+		core.CloseMediaStream(cmd.Target)
+		return nil, nil
 	case "http":
 		return core.HTTP(cmd.Request)
 	case "cancel":
@@ -97,7 +115,7 @@ func main() {
 			}
 			output(reply)
 		}
-		if cmd.Op == "open" || cmd.Op == "ping" {
+		if cmd.Op == "open" || cmd.Op == "ping" || cmd.Op == "media_open" || cmd.Op == "media_read" {
 			go dispatch(cmd)
 		} else {
 			dispatch(cmd)

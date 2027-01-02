@@ -58,14 +58,29 @@ func (c *Core) SetMediaToken(token string) {
 
 // OpenMediaStream starts one ranged media request and returns its stream id.
 func (c *Core) OpenMediaStream(path, rangeHeader string) (uint64, error) {
+	return c.openMediaStream(path, rangeHeader, "", true)
+}
+
+// OpenDesktopMediaStream uses the current desktop session for every signed
+// read. Do not persist private media in the desktop tailnet state directory.
+func (c *Core) OpenDesktopMediaStream(path, rangeHeader, token string) (uint64, error) {
+	if token == "" {
+		return 0, ErrDenied
+	}
+	return c.openMediaStream(path, rangeHeader, token, false)
+}
+
+func (c *Core) openMediaStream(path, rangeHeader, token string, cache bool) (uint64, error) {
 	match := mediaPathPattern.FindStringSubmatch(path)
 	if match == nil {
 		return 0, ErrInvalid
 	}
 	sig, payload := match[1], match[2]
 
-	if stream, err := c.openCachedMedia(sig, payload, rangeHeader); err == nil && stream != nil {
-		return c.storeMediaStream(stream)
+	if cache {
+		if stream, err := c.openCachedMedia(sig, payload, rangeHeader); err == nil && stream != nil {
+			return c.storeMediaStream(stream)
+		}
 	}
 
 	c.mu.Lock()
@@ -73,7 +88,9 @@ func (c *Core) OpenMediaStream(path, rangeHeader string) (uint64, error) {
 	started := c.started
 	testMode := c.testMode
 	client := c.httpClient
-	token := c.mediaToken
+	if cache {
+		token = c.mediaToken
+	}
 	ctx := c.ctx
 	busy := len(c.mediaStreams) >= mediaStreamLimit
 	c.mu.Unlock()
@@ -135,7 +152,7 @@ func (c *Core) OpenMediaStream(path, rangeHeader string) (uint64, error) {
 		status:  response.StatusCode,
 		headers: response.Header.Clone(),
 	}
-	if response.StatusCode == http.StatusOK && rangeHeader == "" {
+	if cache && response.StatusCode == http.StatusOK && rangeHeader == "" {
 		stream.body, stream.closer = c.cachingBody(sig, payload, response.Body, response.Header)
 	}
 	return c.storeMediaStream(stream)

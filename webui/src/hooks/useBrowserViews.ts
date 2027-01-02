@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { usePageVisibility } from "@/hooks/usePageVisibility";
-import { desktopBrowserApi, isDesktopShell } from "@/lib/desktop-host";
+import { desktopBrowserApi, isLocalDesktopShell } from "@/lib/desktop-host";
 import type { BrowserViewLifecycleState, BrowserViewState } from "@/lib/types";
 import { useOptionalClient } from "@/providers/ClientProvider";
 
@@ -25,7 +25,7 @@ export function useBrowserViews(): BrowserViews {
   const supported = client !== null
     && typeof client.onBrowserViews === "function"
     && typeof client.subscribeBrowserViews === "function"
-    && (!isDesktopShell() || desktopBrowserApi() !== null);
+    && (!isLocalDesktopShell() || desktopBrowserApi() !== null);
 
   useEffect(() => {
     if (!supported || client === null) {

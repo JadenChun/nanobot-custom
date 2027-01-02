@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // testMediaServer serves one full media body at the path OpenMediaStream uses.
@@ -231,5 +232,48 @@ func TestLargeMediaStreamsMatchRequestedRanges(t *testing.T) {
 				pos += n
 			}
 		})
+	}
+}
+
+func TestDesktopMediaStreamsWithCurrentTokenAndNoCache(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/mobile/v1/media/sig/payload" || r.Header.Get("Authorization") != "Bearer current" {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		http.ServeContent(w, r, "example.mp4", time.Time{}, strings.NewReader("0123456789"))
+	}))
+	defer server.Close()
+	core := testCore(t, server, nil)
+	core.SetMediaToken("unrelated")
+	const path = "/mobile/v1/media/sig/payload"
+	for _, tc := range []struct {
+		token, span string
+		status      int
+		body        string
+	}{
+		{"current", "", 200, "0123456789"},
+		{"current", "bytes=3-6", 206, "3456"},
+		{"stale", "", 403, ""},
+	} {
+		id, err := core.OpenDesktopMediaStream(path, tc.span, tc.token)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := core.MediaStreamInfo(id)["status"]; got != tc.status {
+			t.Fatalf("status %v", got)
+		}
+		buf := make([]byte, 64)
+		n := core.ReadMediaStream(id, buf)
+		if n < 0 || string(buf[:n]) != tc.body {
+			t.Fatalf("unexpected bytes: %d", n)
+		}
+		core.CloseMediaStream(id)
+	}
+	if _, err := core.OpenDesktopMediaStream(path, "", ""); err != ErrDenied {
+		t.Fatal("missing token allowed")
+	}
+	if mediaCacheBytes(t, core.cfg.StateDir) != 0 {
+		t.Fatal("desktop media persisted")
 	}
 }

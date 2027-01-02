@@ -50,7 +50,7 @@ import {
   type WebUIMutationTransport,
 } from "@/lib/api";
 import { useMediaSource } from "@/lib/mobile-media";
-import { isMobileRuntimeActive } from "@/lib/mobile-runtime";
+import { isMobileRuntimeActive, isMobileShell } from "@/lib/mobile-runtime";
 import type { FilePreviewPayload, SessionArtifact } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -665,7 +665,7 @@ export function FilePreviewPanel({
             className="absolute inset-0 flex items-center justify-center bg-muted/20 p-3"
             data-testid="file-preview-video"
           >
-            {isMobileRuntimeActive() ? (
+            {isMobileShell() ? (
               <MobileVideoPlayer
                 key={resolvedMediaUrl}
                 src={resolvedMediaUrl}

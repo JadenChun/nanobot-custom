@@ -86,6 +86,7 @@ from kohaku.webui.metadata import (
     WEBUI_INSTALLATION_METADATA_KEY,
     WEBUI_REQUEST_INTENT_METADATA_KEY,
     WEBUI_SOURCE_TOKEN_METADATA_KEY,
+    WEBUI_SYSTEM_COMMAND_TURN_PREFIX,
     WEBUI_TARGET_TURN_METADATA_KEY,
 )
 from kohaku.webui.replay_store import DurableWebUIReplay
@@ -1784,6 +1785,27 @@ class WebUICommandRouter:
                     discard_staged()
                     return
             permission_reference = None
+            # A paired owner's model picker only changes session metadata. Never
+            # borrow or consume the Full grant belonging to another installation.
+            if (
+                scope.access_mode == "full"
+                and is_webui
+                and _typed_owner_mobile_identity(connection) is not None
+                and turn_id is not None
+                and turn_id.startswith(WEBUI_SYSTEM_COMMAND_TURN_PREFIX)
+                and content.startswith("/model ")
+                and not expects_agent_turn
+                and not duplicate_keys
+                and set(envelope) <= {
+                    "type", "chat_id", "content", "turn_id", "webui", "live_turn_controls",
+                }
+            ):
+                scope = build_workspace_scope(
+                    scope.project_path,
+                    "restricted",
+                    source_channel="websocket",
+                    selection_source=scope.selection_source,
+                )
             if scope.access_mode == "full":
                 mobile_identity = getattr(connection, "mobile_identity", None)
                 mobile_installation = getattr(mobile_identity, "installation_id", None)

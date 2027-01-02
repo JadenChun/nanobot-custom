@@ -13,6 +13,7 @@ import {
   installMobileRuntime,
   recoverMobileRuntime,
   isMobileRuntimeActive,
+  isMobileShell,
   shouldRegisterServiceWorker,
   type MobileTransport,
 } from "./lib/mobile-runtime";
@@ -48,7 +49,7 @@ if (injectedMobileTransport) {
 }
 
 initializeLoopbackRuntimeHost();
-if (isMobileRuntimeActive() && !window.kohakuGateway) document.documentElement.classList.add("mobile-runtime");
+if (isMobileShell()) document.documentElement.classList.add("mobile-runtime");
 if (window.kohakuDesktop?.windowControlsOverlay) {
   document.documentElement.classList.add("desktop-window-controls");
 }

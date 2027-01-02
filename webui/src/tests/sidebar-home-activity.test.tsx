@@ -49,3 +49,28 @@ describe("Sidebar homeActivity indicator", () => {
     },
   );
 });
+
+it("uses the gateway display name and releases its subscription on unmount", () => {
+  const choose = vi.fn();
+  const unsubscribe = vi.fn();
+  window.kohakuGateway = {
+    name: "fedora",
+    choose,
+    onName(listener) {
+      listener("Fedora");
+      return unsubscribe;
+    },
+  };
+  try {
+    const view = renderSidebar("running");
+    const button = screen.getByTestId("sidebar-gateway-button");
+    expect(button).toHaveTextContent("Fedora");
+    expect(button).toHaveAttribute("aria-haspopup", "dialog");
+    button.click();
+    expect(choose).toHaveBeenCalledOnce();
+    view.unmount();
+    expect(unsubscribe).toHaveBeenCalledOnce();
+  } finally {
+    delete window.kohakuGateway;
+  }
+});

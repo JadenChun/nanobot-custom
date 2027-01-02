@@ -31,7 +31,7 @@ import { ToggleButton } from "@/components/settings/ToggleButton";
 import { Button } from "@/components/ui/button";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { useLogoFallback } from "@/hooks/useLogoFallback";
-import { isDesktopShell } from "@/lib/desktop-host";
+import { isLocalDesktopShell } from "@/lib/desktop-host";
 import type {
   FileEditDisplayMode,
   LocalActivityMode,
@@ -455,7 +455,7 @@ export function GeneralSettings({
                   return;
                 }
                 void (async () => {
-                  if (isDesktopShell()) {
+                  if (isLocalDesktopShell()) {
                     const probe = await client.requestMutation<{ available: boolean }>("desktop.notify", { checkOnly: true });
                     if (!probe.available) { setFeedback(t("settings.rows.notifierUnavailable")); return; }
                   }
