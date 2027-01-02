@@ -124,9 +124,18 @@ def parse_runtime_session_metadata(
 def read_runtime_session(
     manager: SessionManager,
     key: str,
+    *,
+    session_snapshots: dict[str, Any] | None = None,
 ) -> RuntimeSessionState:
     """Read runtime facts without making an unreadable history unusable."""
-    session = manager.read_session_snapshot(key)
+    def _snapshot(session_key: str) -> Any:
+        if session_snapshots is not None:
+            if session_key not in session_snapshots:
+                session_snapshots[session_key] = manager.read_session_snapshot(session_key)
+            return session_snapshots[session_key]
+        return manager.read_session_snapshot(session_key)
+
+    session = _snapshot(key)
     if session is None:
         return RuntimeSessionState(RuntimeSessionMetadata(), False, True)
     raw = session.metadata.get(RUNTIME_SESSION_METADATA_KEY)
@@ -134,7 +143,7 @@ def read_runtime_session(
     if isinstance(raw, Mapping):
         parent_key = cast(Mapping[str, Any], raw).get("parent_key")
         if isinstance(parent_key, str) and parent_key:
-            parent = manager.read_session_snapshot(parent_key)
+            parent = _snapshot(parent_key)
             if parent is not None:
                 parent_incarnation = parent.incarnation
     return parse_runtime_session_metadata(

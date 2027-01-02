@@ -8,6 +8,7 @@ import itertools
 import json
 from dataclasses import asdict
 from pathlib import Path
+from typing import Any
 from urllib.parse import quote, urlencode
 
 import pytest
@@ -1023,6 +1024,128 @@ async def test_child_thread_requires_token(tmp_path: Path) -> None:
             headers={"Authorization": "Bearer nbwt_not-a-valid-token"},
         )
         assert incorrect.status_code == 401, incorrect.text
+    finally:
+        await channel.stop()
+        await server_task
+
+
+@pytest.mark.asyncio
+async def test_delegated_children_hydration_caches_parent_snapshots_and_skips_other_roots(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    session_manager = _make_session_manager(tmp_path)
+    parent_key = _PARENT_KEY
+    other_parent_key = "websocket:other-root-chat"
+
+    parent = Session(key=parent_key)
+    session_manager.save(parent)
+    other_parent = Session(key=other_parent_key)
+    session_manager.save(other_parent)
+
+    backend = session_manager._jsonl_store
+    backend.source.upgrade_source_session(
+        parent_key,
+        expected_revision=parent.revision,
+        expected_generation=parent.generation,
+        expected_incarnation=parent.incarnation,
+    )
+    backend.source.upgrade_source_session(
+        other_parent_key,
+        expected_revision=other_parent.revision,
+        expected_generation=other_parent.generation,
+        expected_incarnation=other_parent.incarnation,
+    )
+    session_manager.invalidate(parent_key)
+    session_manager.invalidate(other_parent_key)
+
+    parent_state = backend.source.load_source_snapshot(parent_key).state
+    other_parent_state = backend.source.load_source_snapshot(other_parent_key).state
+
+    def _add_child(child_key: str, root_key: str, root_state: Any, created_at: float) -> None:
+        child = session_manager.get_or_create(child_key)
+        session_manager.save(child)
+        backend.source.upgrade_source_session(
+            child_key,
+            expected_revision=child.revision,
+            expected_generation=child.generation,
+            expected_incarnation=child.incarnation,
+        )
+        session_manager.invalidate(child_key)
+        child_state = backend.source.load_source_snapshot(child_key).state
+        session_manager.upsert_session_metadata(
+            child_key,
+            {
+                "delegation_child": {
+                    "child_id": child_key.removeprefix("delegated:"),
+                    "session_key": child_key,
+                    "parent_key": root_key,
+                    "root_key": root_key,
+                    "parent_incarnation": root_state.incarnation,
+                    "profile": "delegated",
+                    "state": "completed",
+                    "runtime_generation": 0,
+                    "holds_capacity": False,
+                    "created_at": created_at,
+                    "source_state": asdict(child_state),
+                    "parent_source_state": asdict(root_state),
+                },
+                "_runtime_session": RuntimeSessionMetadata(
+                    profile="delegated",
+                    execution_kind="native",
+                    delegation_depth=1,
+                    parent_key=root_key,
+                    parent_incarnation=root_state.incarnation,
+                    backend_binding="native-runner",
+                ).payload(),
+            },
+            create_if_absent=False,
+        )
+
+    for idx in range(5):
+        _add_child(f"delegated:owned-{idx}", parent_key, parent_state, 100.0 + idx)
+    for idx in range(3):
+        _add_child(f"delegated:other-{idx}", other_parent_key, other_parent_state, 200.0 + idx)
+
+    snapshot_reads: list[str] = []
+    orig_read_snapshot = session_manager.read_session_snapshot
+
+    def _counting_read_snapshot(key: str) -> Any:
+        snapshot_reads.append(key)
+        return orig_read_snapshot(key)
+
+    source_reads: list[str] = []
+    import kohaku.webui.ws_http as ws_http_module
+
+    orig_current_source = ws_http_module._current_source_snapshot
+
+    def _counting_current_source(sm: SessionManager, key: str) -> Any:
+        source_reads.append(key)
+        return orig_current_source(sm, key)
+
+    monkeypatch.setattr(session_manager, "read_session_snapshot", _counting_read_snapshot)
+    monkeypatch.setattr(ws_http_module, "_current_source_snapshot", _counting_current_source)
+
+    channel = _make_channel(tmp_path, session_manager)
+    server_task = asyncio.create_task(channel.start())
+    try:
+        encoded = quote(parent_key, safe="")
+        response = await http_get(
+            f"http://127.0.0.1:{channel.config.port}"
+            f"/api/sessions/{encoded}/delegated-children",
+            headers=_auth_headers(channel),
+        )
+        assert response.status_code == 200, response.text
+        returned_ids = {item["child_id"] for item in response.json()["children"]}
+        assert returned_ids == {f"owned-{idx}" for idx in range(5)}
+        # Parent session and source snapshot are each read once, not once per child.
+        assert snapshot_reads.count(parent_key) == 1
+        assert source_reads.count(parent_key) == 1
+        # Unrelated root sessions and their children are skipped before loading snapshots.
+        assert other_parent_key not in snapshot_reads
+        assert other_parent_key not in source_reads
+        assert all(not key.startswith("delegated:other-") for key in snapshot_reads)
+        assert all(not key.startswith("delegated:other-") for key in source_reads)
     finally:
         await channel.stop()
         await server_task

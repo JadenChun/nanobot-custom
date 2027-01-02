@@ -2154,6 +2154,10 @@ class GatewayHTTPHandler:
             parent.generation,
             root_source.state.store_identity if root_source is not None else "",
         )
+        from kohaku.session.runtime_authority import read_runtime_session
+
+        session_snapshots: dict[str, Any] = {decoded_key: parent}
+        source_snapshots: dict[str, SourceSnapshot | None] = {decoded_key: root_source}
         children: list[dict[str, Any]] = []
         for info in sessions:
             child_key = info.get("key")
@@ -2167,19 +2171,34 @@ class GatewayHTTPHandler:
             if not isinstance(payload_value, dict):
                 continue
             payload = cast(dict[str, Any], payload_value)
+            payload_root = payload.get("root_key")
+            if isinstance(payload_root, str) and payload_root and payload_root != decoded_key:
+                continue
+            payload_parent = payload.get("parent_key")
+            if (
+                isinstance(payload_parent, str)
+                and payload_parent
+                and not payload_parent.startswith("delegated:")
+                and payload_parent != decoded_key
+            ):
+                continue
             try:
                 ancestry = _load_child_ancestry(
                     self.session_manager,
                     child_key,
                     payload,
+                    source_snapshots=source_snapshots,
+                    session_snapshots=session_snapshots,
                 )
             except (ValueError, OSError):
                 continue
             if ancestry.root_key != decoded_key:
                 continue
-            from kohaku.session.runtime_authority import read_runtime_session
-
-            runtime = read_runtime_session(self.session_manager, child_key)
+            runtime = read_runtime_session(
+                self.session_manager,
+                child_key,
+                session_snapshots=session_snapshots,
+            )
             child = _hydrated_child_payload(
                 child_key,
                 payload,
@@ -5994,14 +6013,23 @@ def _load_child_ancestry(
     session_manager: SessionManager,
     child_key: str,
     payload: Mapping[str, Any],
+    *,
+    source_snapshots: dict[str, SourceSnapshot | None] | None = None,
+    session_snapshots: dict[str, Any] | None = None,
 ) -> _ChildAncestry:
     """Validate one exact current parent chain and load its source snapshots once."""
-    snapshots: dict[str, SourceSnapshot | None] = {}
+    snapshots = source_snapshots if source_snapshots is not None else {}
+    sessions = session_snapshots if session_snapshots is not None else {}
 
     def snapshot_for(key: str) -> SourceSnapshot | None:
         if key not in snapshots:
             snapshots[key] = _current_source_snapshot(session_manager, key)
         return snapshots[key]
+
+    def session_snapshot_for(key: str) -> Any:
+        if key not in sessions:
+            sessions[key] = session_manager.read_session_snapshot(key)
+        return sessions[key]
 
     child_ref = _source_state_reference(payload.get("source_state"), key=child_key)
     child_snapshot: SourceSnapshot | None = None
@@ -6019,7 +6047,7 @@ def _load_child_ancestry(
         payload.get("parent_source_state"),
         key=first_parent,
     )
-    if session_manager.read_session_snapshot(first_parent) is None:
+    if session_snapshot_for(first_parent) is None:
         raise ValueError("child parent is missing")
 
     visited: set[str] = set()
@@ -6037,7 +6065,7 @@ def _load_child_ancestry(
         parent_key = current_payload.get("parent_key")
         if not isinstance(parent_key, str) or not parent_key:
             raise ValueError("child parent reference is missing")
-        parent_session = session_manager.read_session_snapshot(parent_key)
+        parent_session = session_snapshot_for(parent_key)
         if parent_session is None:
             raise ValueError("child parent is missing")
         recorded_incarnation = current_payload.get("parent_incarnation")
