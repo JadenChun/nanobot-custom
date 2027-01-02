@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { hasPendingAgentActivity, normalizeActivityTimeline } from "@/lib/activity-timeline";
 import {
   delegatedChildRows,
+  hideOffWindowDelegatedChildren,
   mergeDelegatedChildRows,
   parseDelegatedChildPayload,
   parseDelegatedChildSummaryPayload,
@@ -515,5 +516,50 @@ describe("delegated child anchoring", () => {
     expect(timed).toHaveLength(2);
     expect(units.at(-1)).toMatchObject({ type: "activity" });
     expect(units.at(-1)).not.toHaveProperty("showTurnDuration");
+  });
+
+  it("hides settled children whose spawning turn is missing even on unpaged history", () => {
+    const compactedCompleted = child({
+      child_id: "child-v21",
+      child_session_key: "websocket:child-v21",
+      child_store_identity: "child-store-v21",
+      state: "completed",
+      spawn_call_id: "call-compacted",
+      parent_run_id: "t0",
+    });
+    const anchoredCompleted = child({
+      child_id: "child-v23",
+      child_session_key: "websocket:child-v23",
+      child_store_identity: "child-store-v23",
+      state: "completed",
+      spawn_call_id: "call-spawn",
+      parent_run_id: "t1",
+    });
+    const merged = merge(transcript, [compactedCompleted, anchoredCompleted], "hydration").messages;
+    const unpaged = hideOffWindowDelegatedChildren(merged, { paged: false });
+
+    expect(unpaged.some((m) => m.delegatedChild?.child_id === "child-v23")).toBe(true);
+    expect(unpaged.some((m) => m.delegatedChild?.child_id === "child-v21")).toBe(false);
+  });
+
+  it("keeps an in-flight unanchored child on an unpaged live thread, but hides it when paged", () => {
+    const liveEarly = child({
+      child_id: "child-live",
+      child_session_key: "websocket:child-live",
+      child_store_identity: "child-store-live",
+      state: "active",
+      spawn_call_id: "call-not-arrived-yet",
+      parent_run_id: "t3",
+    });
+    const merged = merge(transcript, [liveEarly], "live").messages;
+
+    expect(
+      hideOffWindowDelegatedChildren(merged, { paged: false })
+        .some((m) => m.delegatedChild?.child_id === "child-live"),
+    ).toBe(true);
+    expect(
+      hideOffWindowDelegatedChildren(merged, { paged: true })
+        .some((m) => m.delegatedChild?.child_id === "child-live"),
+    ).toBe(false);
   });
 });

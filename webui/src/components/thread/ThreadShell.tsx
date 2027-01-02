@@ -2557,7 +2557,7 @@ export function ThreadShell({
       ? historicalWindowMessages
       : showingOpeningPage || !messagesReady ? openingMessages : displayWithOlderHistory;
   const viewportMessages = useMemo(() => (
-    hasMoreBefore || hasMoreAfter ? hideOffWindowDelegatedChildren(windowMessages) : windowMessages
+    hideOffWindowDelegatedChildren(windowMessages, { paged: hasMoreBefore || hasMoreAfter })
   ), [hasMoreAfter, hasMoreBefore, windowMessages]);
   const lastSummary = useRef<{
     client: typeof client;

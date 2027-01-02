@@ -883,14 +883,40 @@ export function anchorDelegatedChildRows(messages: UIMessage[]): UIMessage[] {
   return result.every((message, index) => message === messages[index]) ? messages : result;
 }
 
-/** Keep a known off-window child in the inventory, not under a later turn. */
-export function hideOffWindowDelegatedChildren(messages: UIMessage[]): UIMessage[] {
+const LIVE_DELEGATED_CHILD_STATES = new Set([
+  "reserved",
+  "active",
+  "joining",
+  "waiting_approval",
+]);
+
+/**
+ * Keep off-window or compacted children in the Subagents inventory instead of
+ * appending them below newer turns in the viewport.
+ */
+export function hideOffWindowDelegatedChildren(
+  messages: UIMessage[],
+  options: { paged?: boolean } = {},
+): UIMessage[] {
   if (!messages.some(isDelegatedChildRow)) return messages;
   const transcript = messages.filter((message) => !isDelegatedChildRow(message));
+  if (transcript.length === 0) return messages;
+  const paged = options.paged ?? true;
+  const hasTurnAnchoredTranscript = transcript.some(
+    (message) => Boolean(message.turnId || message.toolEvents?.length),
+  );
   const visible = messages.filter((message) => {
     const child = message.delegatedChild;
     if (!child || !(child.spawn_call_id || child.turn_id || child.parent_run_id)) return true;
-    return placeChildRow(transcript, message).anchor !== undefined;
+    if (placeChildRow(transcript, message).anchor !== undefined) return true;
+    if (paged) return false;
+    // On an unpaged live thread, keep an in-flight child visible even if its
+    // live event arrived slightly ahead of its spawning tool trace, and keep
+    // children on legacy transcripts that carry no turn/call anchors at all.
+    return (
+      !hasTurnAnchoredTranscript
+      || (child.history_kind !== "summary" && LIVE_DELEGATED_CHILD_STATES.has(child.state))
+    );
   });
   return visible.length === messages.length ? messages : visible;
 }
