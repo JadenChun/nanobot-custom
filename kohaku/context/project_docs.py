@@ -10,6 +10,8 @@ def discover_project_instructions(
     workspace: Path,
     project_path: Path,
     *,
+    project_root: Path | None = None,
+    exclude_leaf: bool = False,
     max_bytes: int = 32_768,
     validator: ProjectFileValidator | None = None,
     skip_content: Callable[[Path, str], bool] | None = None,
@@ -17,14 +19,25 @@ def discover_project_instructions(
     """Prefer AGENTS.override.md to AGENTS.md at each authorized directory."""
     project = project_path.expanduser().resolve()
     base = workspace.expanduser().resolve()
-    root = next(
+    git_root = next(
         (directory for directory in (project, *project.parents) if (directory / ".git").exists()),
-        base if project.is_relative_to(base) else project,
+        None,
     )
+    if git_root is not None:
+        root = git_root
+    elif project_root is not None:
+        resolved_project_root = project_root.expanduser().resolve()
+        if project.is_relative_to(resolved_project_root):
+            root = resolved_project_root
+        else:
+            root = base if project.is_relative_to(base) else project
+    else:
+        root = base if project.is_relative_to(base) else project
     relative = project.relative_to(root)
     parts: list[str] = []
     remaining = max_bytes
-    for level in range(len(relative.parts) + 1):
+    depth = len(relative.parts) if exclude_leaf else len(relative.parts) + 1
+    for level in range(depth):
         directory = root.joinpath(*relative.parts[:level])
         for name in ("AGENTS.override.md", "AGENTS.md"):
             candidate = directory / name

@@ -471,6 +471,7 @@ class AgentRunSpec:
     source_compaction_pressure_trigger_ratio: float = 0.80
     source_compaction_target_ratio: float = 0.50
     source_compaction_summary_generation_tokens: int | None = None
+    source_compaction_max_append_segments: int = 3
     source_compaction_runtime: LLMRuntime | None = None
     on_source_checkpoint: Callable[[SourceSnapshot], None] | None = None
     artifact_read_allowed: bool = False
@@ -1114,6 +1115,7 @@ class AgentRunner:
                 pressure_trigger_ratio=spec.source_compaction_pressure_trigger_ratio,
                 target_ratio=spec.source_compaction_target_ratio,
                 summary_generation_tokens=spec.source_compaction_summary_generation_tokens,
+                max_append_segments=spec.source_compaction_max_append_segments,
                 on_checkpoint=spec.on_source_checkpoint)
                 if spec.source_writer is not None else None,
             source=SourceRequestLedger(spec.source_transcript,

@@ -115,6 +115,7 @@ def _write_fake_agy_script(path: Path) -> Path:
     script.write_text(
         """#!/usr/bin/env python3
 import json, sys
+from pathlib import Path
 
 def send(obj):
     sys.stdout.write(json.dumps(obj) + "\\n")
@@ -142,6 +143,25 @@ for line in sys.stdin:
         with open(__file__ + ".jsonl", "a") as prompts:
             print(json.dumps(msg["params"]["prompt"]), file=prompts)
         sid = msg["params"]["sessionId"]
+        scenario = Path(__file__ + ".scenario")
+        if scenario.exists():
+            for step in json.loads(scenario.read_text()):
+                if "permission" in step:
+                    send({"jsonrpc": "2.0", "id": "perm", "method": "session/request_permission",
+                          "params": {"sessionId": sid, "toolCall": step["permission"], "options": [
+                              {"optionId": "always", "kind": "allow_always"},
+                              {"optionId": "never", "kind": "reject_always"},
+                              {"optionId": "yes", "kind": "allow_once"},
+                              {"optionId": "no", "kind": "reject_once"},
+                          ]}})
+                    reply = json.loads(sys.stdin.readline())["result"]["outcome"]
+                    with open(__file__ + ".replies", "a") as replies:
+                        print(reply["optionId"], file=replies)
+                    continue
+                send({"jsonrpc": "2.0", "method": "session/update",
+                      "params": {"sessionId": sid, "update": step}})
+            send({"jsonrpc": "2.0", "id": req_id, "result": {"stopReason": "end_turn"}})
+            continue
         send({
             "jsonrpc": "2.0", "method": "session/update",
             "params": {"sessionId": sid, "update": {
@@ -318,7 +338,9 @@ async def test_antigravity_acp_stream_permissions_and_resume_fallback(
     # Read-only mode (write_scope=()) keeps mode="default" (not "plan") so Kohaku MCP
     # tools remain usable, while auto-denying run_command without calling approve().
     approvals_asked.clear()
-    ro_req = _make_turn_request(tmp_path, policy=ExternalToolPolicy(mode="sandbox", write_scope=()))
+    read_only = tmp_path / "readonly"
+    read_only.mkdir()
+    ro_req = _make_turn_request(read_only, policy=ExternalToolPolicy(mode="sandbox", write_scope=()))
     ro_proc = await backend.start(ro_req, resume=None, fork_session=False)
     try:
         ro_events = [event async for event in ro_proc.run(ro_req, approve)]
@@ -442,3 +464,100 @@ async def test_antigravity_acp_emits_error_result_for_cancelled_or_denied_tool_u
     assert results[0].dispatched is (status not in {"denied", "rejected"})
     assert results[0].content == f"tool {status}"
     assert isinstance(events[-1], ExternalTurnFinished)
+
+
+async def _run_acp_scenario(
+    workspace: Path, steps: list[dict[str, Any]], *, read_only: bool = False,
+):
+    server = workspace / "server"
+    server.mkdir()
+    wrapper = _write_fake_agy_script(server)
+    (server / "fake_agy.py.scenario").write_text(json.dumps(steps))
+    policy = ExternalToolPolicy(mode="full_access", write_scope=() if read_only else None)
+    project = workspace / "src"
+    project.mkdir()
+    request = replace(
+        _make_turn_request(project, policy=policy), private_roots=(workspace / "private",),
+    )
+    backend = AntigravityACPBackend(cli_path=str(wrapper))
+    process = await backend.start(request, resume=None, fork_session=False)
+
+    async def approve(*_args: Any):
+        return "approve"
+
+    try:
+        events = [event async for event in process.run(request, approve)]
+    finally:
+        await process.close()
+    replies = server / "fake_agy.py.replies"
+    assert isinstance(events[-1], ExternalTurnFinished)
+    return (
+        replies.read_text().splitlines() if replies.exists() else [],
+        [event for event in events if isinstance(event, ExternalToolResult)],
+        events[-1].final_text,
+    )
+
+
+@pytest.mark.parametrize("target, read_only, selection", [
+    ("src/file.py", False, "yes"),
+    ("private/file.py", False, "no"),
+    ("src/file.py", True, "no"),
+])
+async def test_acp_edit_permission_and_missing_result(
+    tmp_path: Path, target: str, read_only: bool, selection: str,
+):
+    edit = {"toolCallId": "c1", "name": "edit_file", "args": {"Path": str(tmp_path / target)}}
+    replies, results, _ = await _run_acp_scenario(tmp_path, [
+        {"sessionUpdate": "tool_call", **edit},
+        {"permission": edit},
+        {"sessionUpdate": "tool_call", "toolCallId": "c2", "name": "write_file"},
+    ], read_only=read_only)
+    assert replies == [selection]
+    if selection == "no":
+        assert len(results) == 1
+        assert results[0].call_id == "c1" and results[0].is_error and not results[0].dispatched
+        assert "denied" in str(results[0].content) and "writable" in str(results[0].content)
+    else:
+        assert all(result.dispatched for result in results)
+
+
+@pytest.mark.parametrize("status", ["denied", "rejected", "completed", "canceled", "cancelled"])
+async def test_acp_inline_terminal_status_once(tmp_path: Path, status: str):
+    terminal = {"toolCallId": "c1", "status": status, "content": "terminal output"}
+    _, results, _ = await _run_acp_scenario(tmp_path, [
+        {"sessionUpdate": "tool_call", "name": "edit_file", **terminal},
+        {"sessionUpdate": "tool_call_update", **terminal},
+    ])
+    assert len(results) == 1
+    assert results[0].call_id == "c1" and results[0].content == "terminal output"
+
+
+@pytest.mark.parametrize("next_step, dispatched", [
+    ("pending", False), ("in_progress", True), ("approved", True),
+])
+async def test_acp_cancel_before_or_after_start(tmp_path: Path, next_step: str, dispatched: bool):
+    call = {"toolCallId": "c1", "name": "edit_file", "args": {"Path": str(tmp_path / "file.py")}}
+    steps: list[dict[str, Any]] = [{"sessionUpdate": "tool_call", "status": "pending", **call}]
+    if next_step == "approved":
+        steps.append({"permission": call})
+    elif next_step == "in_progress":
+        steps.append({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": next_step})
+    steps.append({"sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": "canceled"})
+    _, results, _ = await _run_acp_scenario(tmp_path, steps)
+    assert len(results) == 1 and results[0].dispatched is dispatched
+
+
+@pytest.mark.parametrize("reply", ["", "I will use /workspace/src instead."])
+async def test_acp_denial_final_text(tmp_path: Path, reply: str):
+    edit = {"toolCallId": "c1", "name": "edit_file", "args": {"Path": str(tmp_path / "private/x")}}
+    steps: list[dict[str, Any]] = [
+        {"sessionUpdate": "tool_call", **edit},
+        {"permission": edit},
+    ]
+    if reply:
+        steps.append({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": reply}})
+    _, _, final_text = await _run_acp_scenario(tmp_path, steps)
+    if reply:
+        assert final_text == reply
+    else:
+        assert final_text and "denied" in final_text and "writable" in final_text

@@ -6,6 +6,7 @@ Use this index to find **not-yet-implemented** designs, pending improvements, an
 
 | Topic | Status | Area | Summary | Document |
 | --- | --- | --- | --- | --- |
+| Project files across model and harness changes | `planned` | `projects`, `sessions`, `harness` | Keep the working folder, project instructions and file locations consistent across model changes and resumed work. | [Implementation plan](project-workspace-continuity.md) |
 | Chrome browser and profile selection | `planned` | `desktop`, `agent`, `webui`, `remote` | Use one Chrome engine with device-local profiles, background operation, and interactive viewing. | [Implementation plan](chrome-browser.md) |
 | Response stream cleanup and live checklist revisions | `in-progress` | `agent`, `sessions`, `webui` | Remove duplicate updates, isolate task context, and revise working steps and formal plans when the approach changes. | [Implementation plan](live-checklist-revisions.md) |
 | Kohaku Home clear chat and history | `in-progress` | `sessions`, `webui`, `mobile` | The owner can browse past conversations by date. The Home agent can search them on demand. | [Implementation plan](kohaku-home-clear-chat.md) |
@@ -13,6 +14,8 @@ Use this index to find **not-yet-implemented** designs, pending improvements, an
 | WebUI duplicate / Desktop-only cleanup | `planned` (needs scoping doc) | `webui`, `desktop` | `desktop/electron/` is already the single desktop shell; remaining work is scoping any obsolete WebUI-only code vs. the shared Desktop/Mobile UI in `webui/` (and keeping Desktop build docs clear). | *(needs doc)* |
 | Reusable WebUI / Desktop visual test harness (Playwright) | `planned` (needs scoping doc) | `webui`, `desktop`, `testing` | Add a standard real-browser harness (`webui/e2e/` + `bun run test:e2e`) with mocked WS/REST fixtures for desktop (`1280×800`) and mobile (`390×844`) viewports, console-error checks, and screenshots — so agents verify UI work consistently instead of building throwaway harnesses. Keep `desktop/electron` `bun run smoke` for full Electron + gateway lifecycle checks. | *(needs doc)* |
 | SuperAgent defect improvements | `review` (check against current `staging`) | `superagent` | Follow-up defects left open after the SuperAgent merge-blocker fixes. | [superagent-defect-improvements.md](../architecture/superagent-defect-improvements.md) |
+| Hybrid cloud + local model cooperation | `design-notes` | `agent`, `providers`, `context`, `delegation` | Research direction for using local models as high-concurrency read-only research/summarization helpers to keep the cloud model's context clean and cost-effective. | [hybrid-cloud-local-cooperation.md](hybrid-cloud-local-cooperation.md) |
+| Context compaction improvements | `in-progress` | `context`, `sessions`, `agent` | Phase 1 (`search_session_history` + `read_history_span`) and Phase 2 (append-only tiered checkpoint segments preserving prefix cache) implemented. Remaining: Phase 3 large-window threshold tuning/eval. | [context-compaction-improvements.md](context-compaction-improvements.md) |
 
 ## Research & Comparisons
 
@@ -23,6 +26,7 @@ Use this index to find **not-yet-implemented** designs, pending improvements, an
 | Original SuperAgent research & session direction | `superagent` | [superagent-research-and-session-direction.md](../superagent-research-and-session-direction.md) |
 | Work tracking architecture research | `superagent`, `projects` | [work-tracking.md](../architecture/work-tracking.md) |
 | Projects, work tracking & session routing | `superagent`, `projects` | [superagent-projects-and-routing.md](../superagent-projects-and-routing.md) |
+| Open-source agent skills & harness study (`pstack`, `billion-context`, `oh-my-pi`) | `agent`, `context`, `delegation`, `skills` | [open-source-agent-skills-study.md](open-source-agent-skills-study.md) |
 
 ## Canonical Designs & Implemented Records
 
@@ -37,6 +41,8 @@ Use this index to find **not-yet-implemented** designs, pending improvements, an
 | Kohaku Board v1 design & plan | [board.md](../architecture/board.md) · [board-implementation-plan.md](../architecture/board-implementation-plan.md) |
 | Coding harness session design | [coding-harness-session-design.md](../architecture/coding-harness-session-design.md) |
 | External harness standardization (Antigravity ACP & Claude Code SDK) | [external-harness-standardization.md](external-harness-standardization.md) |
+| Shared engineering playbook skills (`engineering-mode`, `verify-and-unslop`) | [engineering-playbook-skills.md](engineering-playbook-skills.md) · [`kohaku/skills/`](../../kohaku/skills/README.md) |
+| Work-type / role-based model routing foundation | [role-based-model-routing.md](role-based-model-routing.md) |
 | Managed process control plane | [managed-process-control-plane-design.md](../architecture/managed-process-control-plane-design.md) |
 | Chat page history & composer design | [gui-session-history-design.md](../architecture/gui-session-history-design.md) |
 | A3 architecture record (frozen) | [a3/README.md](../architecture/a3/README.md) |

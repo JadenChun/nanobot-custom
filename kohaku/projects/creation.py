@@ -551,10 +551,23 @@ class ProjectCreation:
         return f"Session {number}"
 
     async def _prepare(self, project: ProjectRecord | None, draft: _Draft) -> _Preview:
-        # Without a folder, start in the project's first one.
+        # Without a folder, start in the project's primary folder (never infer from multi-ref order).
         if not project and (draft.kind != "session" or draft.checkout_id or draft.predecessor):
             raise LaunchHeldError("This action needs a Project")
-        root = Path(draft.workspace or (self._roots(project)[0] if project else self.sessions.workspace))
+        if draft.workspace:
+            root = Path(draft.workspace)
+        elif project is not None:
+            primary = project.resolved_primary_workspace
+            if primary is not None:
+                root = Path(primary)
+            elif len(project.workspace_refs) > 1:
+                raise LaunchHeldError(
+                    "Project has multiple folders and no primary folder; select a folder explicitly"
+                )
+            else:
+                root = self.sessions.workspace
+        else:
+            root = self.sessions.workspace
         checkout = None
         if project and draft.checkout_id and draft.kind == "session":
             checkout = await self._checkout(project, draft.checkout_id)

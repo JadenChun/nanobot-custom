@@ -2702,6 +2702,7 @@ export async function createProject(
       name: input.name,
       ...(input.operation_id ? { operation_id: input.operation_id } : {}),
       ...(input.purpose !== undefined ? { purpose: input.purpose } : {}),
+      ...(input.primary_workspace !== undefined ? { primary_workspace: input.primary_workspace } : {}),
       ...(input.workspace_refs !== undefined ? { workspace_refs: input.workspace_refs } : {}),
     },
   );

@@ -14,7 +14,6 @@ from enum import IntEnum
 from typing import Any, cast
 
 from kohaku.utils.helpers import sanitize_surrogates
-from kohaku.utils.prompt_templates import render_template
 
 TRANSCRIPT_CLIP = 2_000
 _USER_CLIP = 4_000
@@ -447,8 +446,11 @@ def render_flattened_source_summary_messages(
     level: FlattenLevel | int | None = None,
     min_level: FlattenLevel | int = FlattenLevel.FULL,
     max_chars_budget: int | None = None,
+    append_delta: bool = False,
 ) -> tuple[list[dict[str, Any]], int]:
     """Render auxiliary summary messages from flattened source evidence."""
+    from kohaku.session.summary import compaction_summary_prompt
+
     flattened, used_level = flatten_source_evidence(
         nodes,
         previous_summary,
@@ -457,7 +459,7 @@ def render_flattened_source_summary_messages(
         max_chars_budget=max_chars_budget,
     )
     messages = [
-        {"role": "system", "content": render_template("agent/compaction_summary.md", strip=True)},
+        {"role": "system", "content": compaction_summary_prompt(append_delta=append_delta)},
         {"role": "user", "content": flattened},
     ]
     return messages, used_level

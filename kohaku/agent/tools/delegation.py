@@ -239,6 +239,18 @@ class ReviewWorkTool(_ForegroundTool):
         "evidence. Use for important deliverables, risky changes, uncertain results, or explicit "
         "quality requests; do not review every routine task."
     )
+
+    @property
+    def read_only(self) -> bool:
+        return True
+
+    @property
+    def concurrency_safe(self) -> bool:
+        return True
+
+    @property
+    def supports_parallel_calls(self) -> bool:
+        return True
     _tool_parameters = {
         "type": "object",
         "properties": {

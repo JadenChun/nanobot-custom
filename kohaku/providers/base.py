@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any, Literal, TypedDict, cast
 import json_repair
 from loguru import logger
 
+from kohaku.agent.message_content import normalize_tool_result_content
 from kohaku.events import NO_EVENTS, EventSink, RetryStatusEvent, RetryWaitEvent
 from kohaku.providers.capabilities import ModelCapabilities
 from kohaku.providers.error_classification import classify_provider_error
@@ -1007,6 +1008,11 @@ class LLMProvider(ABC):
         for raw_msg in messages:
             msg = {key: value for key, value in raw_msg.items() if key != "_meta"}
             content = msg.get("content")
+            if msg.get("role") == "tool":
+                normalized = normalize_tool_result_content(content)
+                if normalized is not content:
+                    msg["content"] = normalized
+                    content = normalized
 
             if isinstance(content, str) and not content:
                 clean = dict(msg)

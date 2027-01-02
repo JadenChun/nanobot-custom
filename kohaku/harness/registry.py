@@ -102,9 +102,7 @@ class HarnessSpec:
             return None
         normalized: set[str] = set()
         for name in allowed:
-            if name in self.native_to_canonical or name in self.non_path_read_tools:
-                normalized.add(name)
-            elif name in self.canonical_to_native:
+            if name in self.canonical_to_native:
                 normalized.update(self.canonical_to_native[name])
             else:
                 normalized.add(name)
@@ -172,6 +170,7 @@ _ANTIGRAVITY_NATIVE_TO_CANONICAL: dict[str, str] = {
     "read_file": "read_file",
     "write_to_file": "write_file",
     "write_file": "write_file",
+    "edit_file": "edit_file",
     "replace_file_content": "edit_file",
     "multi_replace_file_content": "edit_file",
     "notebook_edit": "edit_file",
@@ -242,6 +241,7 @@ ANTIGRAVITY_ACP_SPEC = HarnessSpec(
     edit_tools={
         "write_to_file": "write_file",
         "write_file": "write_file",
+        "edit_file": "edit_file",
         "replace_file_content": "edit_file",
         "multi_replace_file_content": "edit_file",
         "notebook_edit": "edit_file",

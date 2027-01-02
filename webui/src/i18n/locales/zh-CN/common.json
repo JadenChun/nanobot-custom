@@ -1190,8 +1190,11 @@
       "roles": {
         "planning": "规划",
         "coding": "编码",
+        "explore": "探索",
+        "review": "审查",
         "research": "研究",
-        "writing": "写作"
+        "writing": "写作",
+        "utility": "轻量任务"
       },
       "locality": {
         "local": "本地",

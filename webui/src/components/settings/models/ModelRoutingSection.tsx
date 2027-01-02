@@ -31,7 +31,15 @@ import type {
 import { cn } from "@/lib/utils";
 import { useOptionalClient } from "@/providers/ClientProvider";
 
-const STANDARD_ROLES = ["planning", "coding", "research", "writing"] as const;
+const STANDARD_ROLES = [
+  "planning",
+  "coding",
+  "explore",
+  "review",
+  "research",
+  "writing",
+  "utility",
+] as const;
 
 interface RoleDraft {
   preset: string;
@@ -65,8 +73,11 @@ function formatRoleLabel(
   const defaults: Record<string, string> = {
     planning: "Planning",
     coding: "Coding",
+    explore: "Explore",
+    review: "Review",
     research: "Research",
     writing: "Writing",
+    utility: "Utility",
   };
   const fallback = defaults[role] ?? role.charAt(0).toUpperCase() + role.slice(1);
   return t(`settings.modelRouting.roles.${role}`, { defaultValue: fallback });

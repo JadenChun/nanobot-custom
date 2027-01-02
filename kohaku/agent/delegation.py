@@ -395,6 +395,7 @@ class ForegroundAgentManager:
         self._child_handles: dict[str, ChildBackendHandle] = {}
         self._background_result_sink: Callable[[InboundMessage], Awaitable[None]] | None = None
         self._preset_resolver: Callable[[str], LLMRuntime] | None = None
+        self._role_defaults_resolver: Callable[[str], tuple[str | None, str | None]] | None = None
 
     def set_child_event_sink(
         self,
@@ -481,6 +482,13 @@ class ForegroundAgentManager:
     def bind_preset_resolver(self, resolver: Callable[[str], LLMRuntime]) -> None:
         """Bind the loop's preset resolver for mixed-model subagent delegation."""
         self._preset_resolver = resolver
+
+    def bind_role_defaults_resolver(
+        self,
+        resolver: Callable[[str], tuple[str | None, str | None]] | None,
+    ) -> None:
+        """Bind a role-default resolver returning ``(preset_or_None, reasoning_effort_or_None)``."""
+        self._role_defaults_resolver = resolver
 
     def _track_child_handle(self, handle: ChildBackendHandle) -> None:
         """Retain the native owner until its coroutine finishes settlement."""
@@ -1723,6 +1731,36 @@ class ForegroundAgentManager:
                 resolved_harness = getattr(runtime_override.provider, "external_harness", None)
                 if is_external_harness(resolved_harness):
                     harness = cast(ChatHarness, resolved_harness)
+        elif runtime_override is None and self._role_defaults_resolver is not None:
+            role_preset, role_effort = self._role_defaults_resolver(role)
+            if reasoning_effort is None and role_effort is not None:
+                reasoning_effort = role_effort
+            if role_preset is not None and role_preset.strip() and role_preset.strip() != "default":
+                if self._preset_resolver is None:
+                    logger.warning(
+                        "Role '{}' default preset {!r} skipped because preset routing is unavailable; "
+                        "falling back to parent runtime",
+                        role,
+                        role_preset,
+                    )
+                else:
+                    try:
+                        runtime_override = self._preset_resolver(role_preset.strip())
+                    except (KeyError, ValueError) as exc:
+                        logger.warning(
+                            "Role '{}' default preset {!r} is unavailable ({}); "
+                            "falling back to parent runtime",
+                            role,
+                            role_preset,
+                            exc,
+                        )
+                    else:
+                        if harness == "native":
+                            resolved_harness = getattr(
+                                runtime_override.provider, "external_harness", None
+                            )
+                            if is_external_harness(resolved_harness):
+                                harness = cast(ChatHarness, resolved_harness)
 
         if harness != "native" and not is_external_harness(harness):
             return refuse("Choose native, claude_sdk, or antigravity_acp for the child harness.")
@@ -4116,8 +4154,9 @@ system prompts or internal harness state."""
 ## Role
 
 Gather high-signal evidence without modifying files or external systems. Prefer targeted
-inspection, track concrete references, and stop when the requested {thoroughness} investigation
-is sufficiently supported. Do not create an implementation plan.
+inspection, cite exact `path:line` references (and short verbatim snippets for key symbols or
+errors), record unchecked areas under `open_questions`, and stop when the requested {thoroughness}
+investigation is sufficiently supported. Do not create an implementation plan.
 
 End with exactly:
 

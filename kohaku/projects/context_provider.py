@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import re
 import sqlite3
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from datetime import datetime
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 from kohaku.agent.tools.context import RequestContext
@@ -178,7 +179,22 @@ def _format_home_project_lines(project: ProjectOverviewPayload) -> list[str]:
         lines.append(
             f'  Purpose: "{runtime_metadata_value(_clip(project.purpose, 140))}"'
         )
-    if project.workspace_refs:
+    primary = project.primary_workspace
+    if primary is None and len(project.workspace_refs) == 1:
+        primary = project.workspace_refs[0]
+    if primary is not None:
+        lines.append(f'  Primary_Workspace: "{runtime_metadata_value(primary)}"')
+        extra_refs = [ref for ref in project.workspace_refs if ref != primary]
+        if extra_refs:
+            refs = ", ".join(f'"{runtime_metadata_value(ref)}"' for ref in extra_refs[:4])
+            lines.append(f"  Reference_Workspaces: [{refs}] (references alone grant no access)")
+    elif len(project.workspace_refs) > 1:
+        refs = ", ".join(f'"{runtime_metadata_value(ref)}"' for ref in project.workspace_refs[:4])
+        lines.append(
+            f"  Primary_Workspace: unset (multiple competing folders: [{refs}]; "
+            "confirm with the owner before writing)"
+        )
+    elif project.workspace_refs:
         refs = ", ".join(
             f'"{runtime_metadata_value(ref)}"' for ref in project.workspace_refs[:4]
         )
@@ -321,10 +337,16 @@ def _load_worker_scope_in_tx(
         workspace_refs = [
             str(ref) for ref in cast(list[object], raw_refs) if isinstance(ref, str)
         ] if isinstance(raw_refs, list) else []
+        primary_workspace = (
+            _col_opt_str(proj_row, "primary_workspace")
+            if "primary_workspace" in proj_row.keys()
+            else None
+        )
         project = ProjectRecord(
             id=_col_str(proj_row, "id"),
             name=_col_str(proj_row, "name"),
             purpose=_col_str(proj_row, "purpose"),
+            primary_workspace=primary_workspace,
             workspace_refs=workspace_refs,
             archived=bool(_col_int(proj_row, "archived")),
             revision=_col_int(proj_row, "revision"),
@@ -484,8 +506,12 @@ def build_projects_runtime_context_provider(
             "Routing_Policy: handle questions, lookups, status checks, Board notes/reminders, "
             "project organization, and quick one-off tasks directly in Home. When a request "
             "involves multi-step or ongoing work (repo edits, long media/build pipelines, or "
-            "follow-ups belonging to an active Project session), check lookup_project_work and "
-            "use manage_chats to start or send with or without a Project. Use list_sessions "
+            "follow-ups belonging to an active Project session), resolve the matching Project, "
+            "assignment, and primary folder before executing: check lookup_project_work and "
+            "use manage_chats to reuse a matching chat or start a scoped project chat. If "
+            "several project folders compete and no primary folder is set, ask the owner which "
+            "folder to use before writing instead of guessing from list order or falling back "
+            "to the default workspace. Use list_sessions "
             "this turn for the exact @handle. If several chats fit, ask which one. "
             "Give the full message including limits and a short summary (160 characters). "
             "Report when guidance falls back to the queue. Check receipts before saying sent.",
@@ -658,10 +684,22 @@ def build_projects_runtime_context_provider(
             ),
         ]
         if project and project.workspace_refs:
-            refs = ", ".join(
-                f'"{runtime_metadata_value(ref)}"' for ref in project.workspace_refs[:4]
-            )
-            lines.append(f"  Scoped_Workspaces: [{refs}]")
+            primary = project.resolved_primary_workspace
+            if primary is not None:
+                lines.append(f'  Primary_Workspace: "{runtime_metadata_value(primary)}"')
+                extra_refs = project.reference_workspaces
+                if extra_refs:
+                    refs = ", ".join(
+                        f'"{runtime_metadata_value(ref)}"' for ref in extra_refs[:4]
+                    )
+                    lines.append(
+                        f"  Reference_Workspaces: [{refs}] (references alone grant no access)"
+                    )
+            else:
+                refs = ", ".join(
+                    f'"{runtime_metadata_value(ref)}"' for ref in project.workspace_refs[:4]
+                )
+                lines.append(f"  Scoped_Workspaces: [{refs}]")
         for entry in entries:
             lines.append(
                 "  Own_Work_Entry: "
@@ -688,11 +726,49 @@ def build_projects_runtime_context_provider(
     return _provide
 
 
+def build_project_root_resolver(
+    *,
+    work_store: WorkStore,
+) -> Callable[[RequestContext, Path], Awaitable[Path | None]]:
+    """Resolve the active project root for a linked session and active working folder."""
+
+    def _load_project_in_tx(
+        conn: sqlite3.Connection,
+        *,
+        origin: SourceOrigin,
+    ) -> ProjectRecord | None:
+        scoped = _load_worker_scope_in_tx(conn, origin=origin)
+        if scoped is None:
+            return None
+        _assignment, project, _entries, _artifacts = scoped
+        return project
+
+    async def _resolve(request_ctx: RequestContext, active_folder: Path) -> Path | None:
+        if is_helper_or_ephemeral_context(request_ctx):
+            return None
+        source_state = request_ctx.source_state
+        if source_state is None:
+            return None
+        try:
+            origin = SourceOrigin.from_origin(source_state)
+            project = await work_store.run_read(
+                lambda conn: _load_project_in_tx(conn, origin=origin)
+            )
+        except (WorkStoreError, sqlite3.Error, OSError, ValueError):
+            return None
+        if project is None:
+            return None
+        return project.resolve_root_for_path(active_folder)
+
+    return _resolve
+
+
 __all__ = [
     "DEFAULT_HOME_MATCH_LIMIT",
     "MAX_HOME_MATCH_LIMIT",
     "MIN_HOME_MATCH_LIMIT",
     "PROJECTS_CONTEXT_SOURCE",
+    "build_project_root_resolver",
     "build_projects_runtime_context_provider",
     "is_helper_or_ephemeral_context",
     "is_home_assistant_context",

@@ -118,6 +118,7 @@ export interface ProjectOverviewPayload {
   id: string;
   name: string;
   purpose: string;
+  primary_workspace?: string | null;
   workspace_refs: string[];
   archived: boolean;
   revision: number;
@@ -238,6 +239,7 @@ export interface CreateProjectRequest {
   operation_id?: string;
   name: string;
   purpose?: string;
+  primary_workspace?: string | null;
   workspace_refs?: string[];
 }
 

@@ -4119,6 +4119,7 @@ class GatewayHTTPHandler:
                         acknowledge_uncertain=acknowledge,
                     )
             elif action == "projects.project.create":
+                raw_primary = self._opt_str(payload, "primary_workspace", max_length=4096)
                 raw_refs = payload.get("workspace_refs")
                 workspace_refs: list[str] = []
                 if raw_refs is not None:
@@ -4134,6 +4135,7 @@ class GatewayHTTPHandler:
                     operation_id=operation_id,
                     name=self._req_str(payload, "name", max_length=512),
                     purpose=self._opt_str(payload, "purpose", max_length=16384) or "",
+                    primary_workspace=raw_primary,
                     workspace_refs=workspace_refs,
                     actor_kind="owner",
                     actor_id=actor_id,

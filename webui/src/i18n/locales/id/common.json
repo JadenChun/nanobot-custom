@@ -1190,8 +1190,11 @@
       "roles": {
         "planning": "Perencanaan",
         "coding": "Pengkodean",
+        "explore": "Eksplorasi",
+        "review": "Tinjauan",
         "research": "Riset",
-        "writing": "Penulisan"
+        "writing": "Penulisan",
+        "utility": "Utilitas"
       },
       "locality": {
         "local": "Lokal",

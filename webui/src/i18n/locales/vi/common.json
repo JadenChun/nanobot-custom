@@ -1190,8 +1190,11 @@
       "roles": {
         "planning": "Lập kế hoạch",
         "coding": "Lập trình",
+        "explore": "Khám phá",
+        "review": "Đánh giá",
         "research": "Nghiên cứu",
-        "writing": "Viết lách"
+        "writing": "Viết lách",
+        "utility": "Tiện ích"
       },
       "locality": {
         "local": "Cục bộ",

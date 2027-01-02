@@ -365,6 +365,7 @@ class WebUIWorkspaceController:
             "restricted",
             source_channel=_WEBUI_SCOPE_CHANNEL,
             preserve_path_identity=True,
+            project_root=scope.project_root,
         )
 
     def restricted_default_scope(self) -> WorkspaceScope:
@@ -1628,6 +1629,31 @@ class WebUIWorkspaceController:
                     session_key=session_key,
                     controls_available=controls_available,
                 )
+        if (
+            self._sessions is not None
+            and session_key not in self._draft_scopes
+            and not (self.focus_owner and self.focus_owner.managed)
+        ):
+            saved = self._sessions.read_session_metadata(session_key)
+            raw_meta = saved.get("metadata") if isinstance(saved, dict) else None
+            raw_saved_scope = (
+                cast(dict[str, Any], raw_meta).get(WORKSPACE_SCOPE_METADATA_KEY)
+                if isinstance(raw_meta, dict)
+                else None
+            )
+            if isinstance(raw_saved_scope, dict):
+                raw_path = (
+                    cast(dict[str, Any], raw_saved_scope).get("project_path")
+                    or cast(dict[str, Any], raw_saved_scope).get("path")
+                )
+                if isinstance(raw_path, str) and raw_path.strip():
+                    saved_dir = Path(raw_path).expanduser()
+                    if saved_dir.is_absolute() and not saved_dir.is_dir():
+                        raise WorkspaceScopeError(
+                            f"Saved working folder is missing or unavailable: {raw_path}. "
+                            "Reconnect the folder or select another folder before sending.",
+                            status=409,
+                        )
         return self._scope_from_request(
             None,
             session_key=session_key,

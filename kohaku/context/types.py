@@ -74,6 +74,7 @@ class SessionPromptSnapshot:
     incarnation: str
     sections: tuple[PromptSection, ...]
     source_files: tuple[PromptSourceFile, ...] = ()
+    project_root: Path | None = None
 
 
 @dataclass(frozen=True, slots=True)

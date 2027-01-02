@@ -1190,8 +1190,11 @@
       "roles": {
         "planning": "기획",
         "coding": "코딩",
+        "explore": "탐색",
+        "review": "리뷰",
         "research": "리서치",
-        "writing": "작성"
+        "writing": "작성",
+        "utility": "유틸리티"
       },
       "locality": {
         "local": "로컬",

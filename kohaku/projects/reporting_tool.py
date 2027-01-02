@@ -144,10 +144,14 @@ def _col_bool(row: sqlite3.Row, key: str) -> bool:
 def _row_to_project(row: sqlite3.Row) -> ProjectRecord:
     refs_json = _col_str(row, "workspace_refs_json")
     workspace_refs = _STRING_LIST_ADAPTER.validate_json(refs_json)
+    primary_workspace = (
+        _col_opt_str(row, "primary_workspace") if "primary_workspace" in row.keys() else None
+    )
     return ProjectRecord(
         id=_col_str(row, "id"),
         name=_col_str(row, "name"),
         purpose=_col_str(row, "purpose"),
+        primary_workspace=primary_workspace,
         workspace_refs=workspace_refs,
         archived=_col_bool(row, "archived"),
         revision=_col_int(row, "revision"),

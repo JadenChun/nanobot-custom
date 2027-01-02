@@ -1190,8 +1190,11 @@
       "roles": {
         "planning": "規劃",
         "coding": "程式設計",
+        "explore": "探索",
+        "review": "審查",
         "research": "研究",
-        "writing": "撰寫"
+        "writing": "撰寫",
+        "utility": "輕量任務"
       },
       "locality": {
         "local": "本機",

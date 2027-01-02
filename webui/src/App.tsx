@@ -2320,9 +2320,10 @@ function Shell({
   }, [expandedProjectIds, projectsOverview, refresh]);
 
   const onStartNewChatFromProject = useCallback((project: ProjectOverviewPayload) => {
-    const firstRef = project.workspace_refs[0]?.trim() ?? "";
-    if (firstRef) {
-      onNewChatInProject(firstRef, project.name);
+    const primaryRef = project.primary_workspace?.trim()
+      || (project.workspace_refs.length === 1 ? (project.workspace_refs[0]?.trim() ?? "") : "");
+    if (primaryRef) {
+      onNewChatInProject(primaryRef, project.name);
       return;
     }
     onNewManualChat();

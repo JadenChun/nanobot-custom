@@ -30,9 +30,16 @@ from kohaku.projects.models import (
 )
 from kohaku.projects.protocols import SavedSourceReader
 
-CURRENT_SCHEMA_VERSION = 13
+CURRENT_SCHEMA_VERSION = 14
 # Keep the last compatible database for rollback across the delivery format change.
 _BACKUP_BEFORE_VERSION = 13
+
+
+class _UnsetType:
+    pass
+
+
+_UNSET = _UnsetType()
 
 _T = TypeVar("_T")
 
@@ -1155,6 +1162,10 @@ def _migrate_v13(conn: sqlite3.Connection) -> None:
     conn.execute("ALTER TABLE dispatch_attempts ADD COLUMN v11_request_fields TEXT")
 
 
+def _migrate_v14(conn: sqlite3.Connection) -> None:
+    conn.execute("ALTER TABLE projects ADD COLUMN primary_workspace TEXT NULL")
+
+
 def _v11_dispatches(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     # Retain only the fields needed to verify the original request, never a new instruction.
     return conn.execute("""
@@ -1196,6 +1207,7 @@ _MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     11: _migrate_v11,
     12: _migrate_v12,
     13: _migrate_v13,
+    14: _migrate_v14,
 }
 
 
@@ -1238,13 +1250,22 @@ def _col_bool(row: sqlite3.Row, key: str) -> bool:
     return value == 1
 
 
+def _has_primary_workspace_column(conn: sqlite3.Connection) -> bool:
+    cols = conn.execute("PRAGMA table_info(projects)").fetchall()
+    return any(str(row[1]) == "primary_workspace" for row in cols)
+
+
 def _row_to_project(row: sqlite3.Row) -> ProjectRecord:
     refs_json = _col_str(row, "workspace_refs_json")
     workspace_refs = _STRING_LIST_ADAPTER.validate_json(refs_json)
+    primary_workspace = (
+        _col_opt_str(row, "primary_workspace") if "primary_workspace" in row.keys() else None
+    )
     return ProjectRecord(
         id=_col_str(row, "id"),
         name=_col_str(row, "name"),
         purpose=_col_str(row, "purpose"),
+        primary_workspace=primary_workspace,
         workspace_refs=workspace_refs,
         archived=_col_bool(row, "archived"),
         revision=_col_int(row, "revision"),
@@ -1531,6 +1552,7 @@ class WorkStore:
         *,
         name: str,
         purpose: str = "",
+        primary_workspace: str | None = None,
         workspace_refs: Sequence[str] = (),
         project_id: str | None = None,
         archived: bool = False,
@@ -1540,6 +1562,7 @@ class WorkStore:
             self._create_project_sync,
             name=name,
             purpose=purpose,
+            primary_workspace=primary_workspace,
             workspace_refs=list(workspace_refs),
             project_id=project_id,
             archived=archived,
@@ -1550,15 +1573,22 @@ class WorkStore:
         *,
         name: str,
         purpose: str,
+        primary_workspace: str | None,
         workspace_refs: list[str],
         project_id: str | None,
         archived: bool,
     ) -> ProjectRecord:
         now = utc_now()
+        effective_primary = (
+            primary_workspace
+            if primary_workspace is not None
+            else (workspace_refs[0] if len(workspace_refs) == 1 else None)
+        )
         record = ProjectRecord(
             id=project_id or _new_id("proj"),
             name=name,
             purpose=purpose,
+            primary_workspace=effective_primary,
             workspace_refs=workspace_refs,
             archived=archived,
             revision=1,
@@ -1573,24 +1603,45 @@ class WorkStore:
                 ).fetchone()
                 if existing is not None:
                     raise WorkStoreInvariantError(f"Project {record.id!r} already exists")
-                conn.execute(
-                    """
-                    INSERT INTO projects (
-                        id, name, purpose, workspace_refs_json,
-                        archived, revision, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        record.id,
-                        record.name,
-                        record.purpose,
-                        json.dumps(record.workspace_refs),
-                        1 if record.archived else 0,
-                        record.revision,
-                        record.created_at.isoformat(),
-                        record.updated_at.isoformat(),
-                    ),
-                )
+                if _has_primary_workspace_column(conn):
+                    conn.execute(
+                        """
+                        INSERT INTO projects (
+                            id, name, purpose, primary_workspace, workspace_refs_json,
+                            archived, revision, created_at, updated_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            record.id,
+                            record.name,
+                            record.purpose,
+                            record.primary_workspace,
+                            json.dumps(record.workspace_refs),
+                            1 if record.archived else 0,
+                            record.revision,
+                            record.created_at.isoformat(),
+                            record.updated_at.isoformat(),
+                        ),
+                    )
+                else:
+                    conn.execute(
+                        """
+                        INSERT INTO projects (
+                            id, name, purpose, workspace_refs_json,
+                            archived, revision, created_at, updated_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            record.id,
+                            record.name,
+                            record.purpose,
+                            json.dumps(record.workspace_refs),
+                            1 if record.archived else 0,
+                            record.revision,
+                            record.created_at.isoformat(),
+                            record.updated_at.isoformat(),
+                        ),
+                    )
         return record
 
     async def get_project(self, project_id: str) -> ProjectRecord | None:
@@ -1633,6 +1684,7 @@ class WorkStore:
         expected_revision: int,
         name: str | None = None,
         purpose: str | None = None,
+        primary_workspace: str | None | _UnsetType = _UNSET,
         workspace_refs: Sequence[str] | None = None,
         archived: bool | None = None,
     ) -> ProjectRecord:
@@ -1643,6 +1695,7 @@ class WorkStore:
             expected_revision=expected_revision,
             name=name,
             purpose=purpose,
+            primary_workspace=primary_workspace,
             workspace_refs=list(workspace_refs) if workspace_refs is not None else None,
             archived=archived,
         )
@@ -1654,6 +1707,7 @@ class WorkStore:
         expected_revision: int,
         name: str | None,
         purpose: str | None,
+        primary_workspace: str | None | _UnsetType,
         workspace_refs: list[str] | None,
         archived: bool | None,
     ) -> ProjectRecord:
@@ -1672,36 +1726,67 @@ class WorkStore:
                         f"expected {expected_revision}"
                     )
                 now = utc_now()
+                next_refs = (
+                    current.workspace_refs if workspace_refs is None else workspace_refs
+                )
+                if isinstance(primary_workspace, _UnsetType):
+                    next_primary = current.primary_workspace
+                    if next_primary is not None and next_primary not in next_refs:
+                        next_primary = next_refs[0] if len(next_refs) == 1 else None
+                    elif next_primary is None and workspace_refs is not None and len(next_refs) == 1:
+                        next_primary = next_refs[0]
+                else:
+                    next_primary = primary_workspace
                 updated = ProjectRecord(
                     id=current.id,
                     name=current.name if name is None else name,
                     purpose=current.purpose if purpose is None else purpose,
-                    workspace_refs=(
-                        current.workspace_refs if workspace_refs is None else workspace_refs
-                    ),
+                    primary_workspace=next_primary,
+                    workspace_refs=next_refs,
                     archived=current.archived if archived is None else archived,
                     revision=current.revision + 1,
                     created_at=current.created_at,
                     updated_at=now,
                 )
-                cursor = conn.execute(
-                    """
-                    UPDATE projects
-                    SET name = ?, purpose = ?, workspace_refs_json = ?,
-                        archived = ?, revision = ?, updated_at = ?
-                    WHERE id = ? AND revision = ?
-                    """,
-                    (
-                        updated.name,
-                        updated.purpose,
-                        json.dumps(updated.workspace_refs),
-                        1 if updated.archived else 0,
-                        updated.revision,
-                        updated.updated_at.isoformat(),
-                        project_id,
-                        expected_revision,
-                    ),
-                )
+                if _has_primary_workspace_column(conn):
+                    cursor = conn.execute(
+                        """
+                        UPDATE projects
+                        SET name = ?, purpose = ?, primary_workspace = ?, workspace_refs_json = ?,
+                            archived = ?, revision = ?, updated_at = ?
+                        WHERE id = ? AND revision = ?
+                        """,
+                        (
+                            updated.name,
+                            updated.purpose,
+                            updated.primary_workspace,
+                            json.dumps(updated.workspace_refs),
+                            1 if updated.archived else 0,
+                            updated.revision,
+                            updated.updated_at.isoformat(),
+                            project_id,
+                            expected_revision,
+                        ),
+                    )
+                else:
+                    cursor = conn.execute(
+                        """
+                        UPDATE projects
+                        SET name = ?, purpose = ?, workspace_refs_json = ?,
+                            archived = ?, revision = ?, updated_at = ?
+                        WHERE id = ? AND revision = ?
+                        """,
+                        (
+                            updated.name,
+                            updated.purpose,
+                            json.dumps(updated.workspace_refs),
+                            1 if updated.archived else 0,
+                            updated.revision,
+                            updated.updated_at.isoformat(),
+                            project_id,
+                            expected_revision,
+                        ),
+                    )
                 if cursor.rowcount != 1:
                     raise RevisionConflictError(
                         f"Project {project_id!r} was modified concurrently"

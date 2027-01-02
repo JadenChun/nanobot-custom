@@ -217,6 +217,8 @@ class ExternalToolResult:
     file_edit: dict[str, object] | None = None
     media_artifacts: tuple[dict[str, object], ...] = ()
     session_artifacts: tuple[dict[str, object], ...] = ()
+    # The process attempted a file mutation on an OS-enforced read-only mount.
+    read_only_failure: bool = False
 
 
 @dataclass(frozen=True, slots=True)

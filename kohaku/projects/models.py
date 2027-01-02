@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Literal, Protocol, cast, runtime_checkable
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -112,13 +113,14 @@ class SourceOrigin(BaseModel):
 
 
 class ProjectRecord(BaseModel):
-    """A durable project container with optional workspace references."""
+    """A durable project container with a primary folder and optional workspace references."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     id: str
     name: str
     purpose: str = ""
+    primary_workspace: str | None = None
     workspace_refs: list[str] = Field(default_factory=list)
     archived: bool = False
     revision: int = 1
@@ -131,6 +133,13 @@ class ProjectRecord(BaseModel):
         field_name = getattr(info, "field_name", None) or "field"
         return _require_non_empty_str(value, field_name=str(field_name))
 
+    @field_validator("primary_workspace")
+    @classmethod
+    def _validate_primary_workspace(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _require_non_empty_str(value, field_name="primary_workspace")
+
     @field_validator("workspace_refs")
     @classmethod
     def _validate_workspace_refs(cls, value: list[str]) -> list[str]:
@@ -142,6 +151,47 @@ class ProjectRecord(BaseModel):
                 seen.add(ref)
                 cleaned.append(ref)
         return cleaned
+
+    @model_validator(mode="after")
+    def _ensure_primary_in_refs(self) -> ProjectRecord:
+        if self.primary_workspace is not None and self.primary_workspace not in self.workspace_refs:
+            object.__setattr__(
+                self, "workspace_refs", [self.primary_workspace, *self.workspace_refs]
+            )
+        return self
+
+    @property
+    def resolved_primary_workspace(self) -> str | None:
+        """Return the unambiguous primary folder, never inferring from multi-ref list order."""
+        if self.primary_workspace is not None:
+            return self.primary_workspace
+        if len(self.workspace_refs) == 1:
+            return self.workspace_refs[0]
+        return None
+
+    @property
+    def reference_workspaces(self) -> list[str]:
+        """Return additional non-primary project folder references."""
+        primary = self.resolved_primary_workspace
+        return [ref for ref in self.workspace_refs if ref != primary]
+
+    def resolve_root_for_path(self, active_path: Path) -> Path | None:
+        """Return the matching project root for ``active_path``, preferring primary workspace."""
+        target = active_path.expanduser().resolve(strict=False)
+        primary = self.resolved_primary_workspace
+        if primary is not None:
+            primary_path = Path(primary).expanduser().resolve(strict=False)
+            if target.is_relative_to(primary_path):
+                return primary_path
+        matches: list[Path] = []
+        for ref in self.workspace_refs:
+            ref_path = Path(ref).expanduser().resolve(strict=False)
+            if target.is_relative_to(ref_path):
+                matches.append(ref_path)
+        if not matches:
+            return None
+        matches.sort(key=lambda item: len(item.parts), reverse=True)
+        return matches[0]
 
     @field_validator("revision")
     @classmethod

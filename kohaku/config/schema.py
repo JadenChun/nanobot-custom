@@ -323,6 +323,7 @@ class SourceCompactionConfig(Base):
         ("pressure_trigger_ratio", "pressureTriggerRatio"),
         ("target_ratio", "targetRatio"),
         ("summary_generation_tokens", "summaryGenerationTokens"),
+        ("max_append_segments", "maxAppendSegments"),
     )
 
     idle_timeout_seconds: float = Field(default=45.0, gt=0, allow_inf_nan=False)
@@ -330,6 +331,7 @@ class SourceCompactionConfig(Base):
     pressure_trigger_ratio: float = Field(default=0.80, gt=0, le=1, allow_inf_nan=False)
     target_ratio: float = Field(default=0.50, gt=0, le=1, allow_inf_nan=False)
     summary_generation_tokens: int | None = Field(default=None, gt=0)
+    max_append_segments: int = Field(default=3, ge=1, le=8)
 
     @model_validator(mode="before")
     @classmethod
@@ -367,6 +369,7 @@ class DelegationTreeConfig(Base):
     max_live_children_per_parent: StrictInt = Field(default=2, ge=1, le=2)
     max_live_descendants: StrictInt = Field(default=4, ge=2, le=4)
     max_live_children_per_gateway: StrictInt = Field(default=4, ge=1, le=4)
+    max_parallel_explore_agents: StrictInt = Field(default=2, ge=1, le=8)
 
     @model_validator(mode="after")
     def validate_child_limits(self) -> "DelegationTreeConfig":
@@ -1022,6 +1025,16 @@ def _default_superagent_role_defaults() -> dict[str, RoleModelDefaultConfig]:
             reasoning_effort=None,
             description="Implementation and debugging",
         ),
+        "explore": RoleModelDefaultConfig(
+            preset="default",
+            reasoning_effort=None,
+            description="Read-only codebase/document scanning and summarization",
+        ),
+        "review": RoleModelDefaultConfig(
+            preset="default",
+            reasoning_effort=None,
+            description="Independent read-only audit and verification",
+        ),
         "research": RoleModelDefaultConfig(
             preset="default",
             reasoning_effort=None,
@@ -1031,6 +1044,11 @@ def _default_superagent_role_defaults() -> dict[str, RoleModelDefaultConfig]:
             preset="default",
             reasoning_effort=None,
             description="Drafting and editing",
+        ),
+        "utility": RoleModelDefaultConfig(
+            preset="default",
+            reasoning_effort=None,
+            description="Lightweight background chores (titles, triage, short summaries)",
         ),
     }
 

@@ -40,6 +40,21 @@ def _text(value: object, *, limit: int) -> str:
     return value.strip()[:limit]
 
 
+def _single_workspace(raw: object, *, field_name: str) -> str | None:
+    """Return one canonical existing directory path, or ``None`` when omitted."""
+    if raw is None:
+        return None
+    if not isinstance(raw, str) or not raw.strip():
+        raise ValueError(f"{field_name} must be a non-empty absolute folder path")
+    path = Path(raw.strip()).expanduser()
+    if not path.is_absolute():
+        raise ValueError(f"{field_name} must be an absolute path: {raw!r}")
+    resolved = path.resolve()
+    if not resolved.is_dir():
+        raise ValueError(f"{field_name} does not exist: {raw!r}")
+    return str(resolved)
+
+
 def _workspace_refs(raw: object) -> list[str]:
     """Return canonical existing directories, or raise ``ValueError``."""
     if raw is None:
@@ -125,11 +140,16 @@ class ManageProjectsTool(Tool):
                     "type": "string",
                     "description": "One or two sentences on why the Project exists (create_project).",
                 },
+                "primary_workspace": {
+                    "type": "string",
+                    "description": "Primary absolute folder path where this Project's deliverables "
+                    "live (create_project). Optional when workspace_refs has a single folder.",
+                },
                 "workspace_refs": {
                     "type": "array",
                     "items": {"type": "string"},
-                    "description": "Absolute paths of existing folders the Project works in "
-                    "(create_project). Omit to use the default workspace.",
+                    "description": "Absolute paths of existing folders the Project works in or "
+                    "references (create_project). Omit to use the default workspace.",
                 },
                 "project_id": {
                     "type": "string",
@@ -192,7 +212,12 @@ class ManageProjectsTool(Tool):
         if not name:
             raise ValueError("create_project needs a name")
         purpose = _text(kwargs.get("purpose"), limit=_MAX_TEXT_CHARS)
+        primary = _single_workspace(kwargs.get("primary_workspace"), field_name="primary_workspace")
         refs = _workspace_refs(kwargs.get("workspace_refs"))
+        if primary is not None and primary not in refs:
+            refs = [primary, *refs]
+        if len(refs) > _MAX_WORKSPACES:
+            raise ValueError(f"at most {_MAX_WORKSPACES} workspace folders are allowed")
 
         existing = await self._existing_project_named(name)
         if existing is not None:
@@ -205,6 +230,7 @@ class ManageProjectsTool(Tool):
             operation_id=f"home-{uuid.uuid4().hex}",
             name=name,
             purpose=purpose,
+            primary_workspace=primary,
             workspace_refs=refs,
         )
         project = cast(dict[str, Any], created["project"])
@@ -215,6 +241,7 @@ class ManageProjectsTool(Tool):
                     "id": project["id"],
                     "name": project.get("name"),
                     "purpose": project.get("purpose"),
+                    "primary_workspace": project.get("primary_workspace"),
                     "workspace_refs": project.get("workspace_refs"),
                 },
             },

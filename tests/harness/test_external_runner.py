@@ -812,3 +812,69 @@ async def test_stop_during_inflight_loopback_mcp_bridged_call_cancels_promptly(s
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
         await runner.shutdown()
+
+
+@pytest.mark.parametrize("read_only", [False, True])
+async def test_acp_native_write_without_permission_callback(store, tmp_path, read_only):
+    from kohaku.agent.tools.sandbox import managed_bwrap_available
+    from kohaku.harness.antigravity_acp import AntigravityACPBackend
+
+    if not managed_bwrap_available():
+        pytest.skip("This test requires bubblewrap.")
+    private = store.workspace / "private"
+    private.mkdir()
+    protected = (store.workspace if read_only else private) / "blocked.txt"
+    protected.write_text("original")
+    allowed = store.workspace / "allowed.txt"
+    executable = tmp_path / "agy"
+    executable.write_text('''#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+
+def send(**fields):
+    print(json.dumps({"jsonrpc": "2.0", **fields}), flush=True)
+
+for line in sys.stdin:
+    msg = json.loads(line)
+    result = {"sessionId": "test"}
+    if msg["method"] == "session/prompt":
+        prompt = msg["params"]["prompt"][-1]["text"]
+        if prompt != "continue":
+            path = Path(prompt)
+            assert os.statvfs(path).f_flag & os.ST_RDONLY
+            send(method="session/update", params={"update": {
+                "sessionUpdate": "tool_call", "toolCallId": "w", "name": "write_file",
+                "args": {"Path": prompt}, "status": "in_progress"}})
+            try:
+                path.write_text("changed")
+            except OSError:
+                send(method="session/update", params={"update": {
+                    "sessionUpdate": "tool_call_update", "toolCallId": "w", "status": "failed"}})
+            if path.parent.name == "private":
+                Path("allowed.txt").write_text("changed")
+        else:
+            send(method="session/update", params={"update": {
+                "sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "ready"}}})
+        result = {"stopReason": "end_turn"}
+    send(id=msg["id"], result=result)
+''')
+    executable.chmod(0o700)
+    runner = ExternalHarnessRunner({"antigravity_acp": AntigravityACPBackend(cli_path=str(executable))})
+    settings = {
+        "binding": SessionHarnessBinding("external", "antigravity_acp", None, None, 3),
+        "private_roots": (private,),
+        "policy": ExternalToolPolicy(mode="full_access", write_scope=() if read_only else None),
+    }
+    try:
+        async with request_for(store, "first", prompt=str(protected), **settings) as request:
+            await runner.run(request)
+            result, = [e for e in request.writer.stream_events() if e["role"] == "tool"]
+            assert result["tool_call_id"] == "w" and result["_outcome_status"] == "error"
+            assert result["_dispatched"] is True
+        assert protected.read_text() == "original"
+        if not read_only:
+            assert allowed.read_text() == "changed"
+        async with request_for(store, "next", prompt="continue", **settings) as request:
+            assert (await runner.run(request)).content == "ready"
+    finally:
+        await runner.shutdown()

@@ -30,10 +30,12 @@ _STRING_LIST_ADAPTER = TypeAdapter(list[str])
 
 
 def _decode_project_row(row: sqlite3.Row) -> ProjectRecord:
+    raw_primary = row["primary_workspace"] if "primary_workspace" in row.keys() else None
     return ProjectRecord(
         id=str(row["id"]),
         name=str(row["name"]),
         purpose=str(row["purpose"]),
+        primary_workspace=str(raw_primary) if isinstance(raw_primary, str) else None,
         workspace_refs=_STRING_LIST_ADAPTER.validate_json(str(row["workspace_refs_json"])),
         archived=bool(int(row["archived"])),
         revision=int(row["revision"]),

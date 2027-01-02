@@ -50,9 +50,9 @@ def build_foreground_dependencies(
     optional = crawler_settings(config)
     grants = FolderGrantStore.for_workspace(workspace, sessions_root=sessions_root).view
     locks = FileLockRegistry()
+    limits = config.agents.defaults.delegation_tree if config is not None else None
     child_tree = None
     if sessions is not None:
-        limits = config.agents.defaults.delegation_tree if config is not None else None
         policy = (
             DelegationTreePolicy(
                 max_depth=limits.max_depth,
@@ -77,6 +77,7 @@ def build_foreground_dependencies(
         agent_browser_config=tools_config.agent_browser,
         agent_device_config=tools_config.agent_device,
         exec_config=tools_config.exec, mcp_servers=tools_config.mcp_servers,
+        max_parallel_explore_agents=limits.max_parallel_explore_agents if limits is not None else 2,
         crawler_runtime=optional.runtime,
         crawler_max_iterations=optional.max_iterations,
         crawler_max_input_tokens=optional.max_input_tokens,

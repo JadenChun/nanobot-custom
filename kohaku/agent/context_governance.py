@@ -21,6 +21,7 @@ from uuid import uuid4
 from loguru import logger
 
 from kohaku.agent.context import TranscriptInput
+from kohaku.agent.message_content import normalize_tool_result_content
 from kohaku.context.budget import PromptUsageAnchor, TokenMeter
 from kohaku.context.tool_result_gate import ToolResultGate
 from kohaku.events import NO_EVENTS, ContextCompactionEvent, EventSink
@@ -358,6 +359,7 @@ class SourceCompactionState:
     pressure_trigger_ratio: float = 0.80
     target_ratio: float = 0.50
     summary_generation_tokens: int | None = None
+    max_append_segments: int = 3
     summary_retained_tokens: int | None = None
     on_checkpoint: Callable[[SourceSnapshot], None] | None = None
 
@@ -2091,7 +2093,9 @@ class ContextGovernor:
         if config.preserve_source:
             # The canonical writer retains the exact output. The projection
             # binds its preview to the committed source event before dispatch.
-            return ensure_nonempty_tool_result(tool_name, result)
+            return ensure_nonempty_tool_result(
+                tool_name, normalize_tool_result_content(result),
+            )
         return ToolResultGate(
             config.workspace, config.session_key, config.max_tool_result_chars,
         ).normalize(tool_call_id, tool_name, result)

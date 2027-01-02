@@ -24,6 +24,14 @@ class ExploreTool(Tool):
         return "explore"
 
     @property
+    def read_only(self) -> bool:
+        return True
+
+    @property
+    def concurrency_safe(self) -> bool:
+        return True
+
+    @property
     def description(self) -> str:
         return self._description
 

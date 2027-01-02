@@ -186,10 +186,14 @@ def _col_bool(row: sqlite3.Row, key: str) -> bool:
 
 
 def _row_to_project(row: sqlite3.Row) -> ProjectRecord:
+    primary_workspace = (
+        _col_opt_str(row, "primary_workspace") if "primary_workspace" in row.keys() else None
+    )
     return ProjectRecord(
         id=_col_str(row, "id"),
         name=_col_str(row, "name"),
         purpose=_col_str(row, "purpose"),
+        primary_workspace=primary_workspace,
         workspace_refs=_STRING_LIST_ADAPTER.validate_json(_col_str(row, "workspace_refs_json")),
         archived=_col_bool(row, "archived"),
         revision=_col_int(row, "revision"),
@@ -406,6 +410,7 @@ class ProjectsMutationService:
         operation_id: str,
         name: str,
         purpose: str = "",
+        primary_workspace: str | None = None,
         workspace_refs: Sequence[str] = (),
         actor_kind: str = "owner",
         actor_id: str = "owner",
@@ -417,21 +422,34 @@ class ProjectsMutationService:
         if not isinstance(cast(object, purpose), str):
             raise InvalidMutationRequestError("purpose must be a string")
         cleaned_purpose = purpose.strip()
+        cleaned_primary: str | None = None
+        if primary_workspace is not None:
+            cleaned_primary = _require_non_empty(primary_workspace, field_name="primary_workspace")
         if isinstance(workspace_refs, (str, bytes)):
             raise InvalidMutationRequestError("workspace_refs must be a list of strings")
         cleaned_refs: list[str] = []
         seen_refs: set[str] = set()
+        if cleaned_primary is not None:
+            seen_refs.add(cleaned_primary)
+            cleaned_refs.append(cleaned_primary)
         for item in workspace_refs:
             ref = _require_non_empty(item, field_name="workspace_refs[]")
             if ref not in seen_refs:
                 seen_refs.add(ref)
                 cleaned_refs.append(ref)
+        effective_primary = (
+            cleaned_primary
+            if cleaned_primary is not None
+            else (cleaned_refs[0] if len(cleaned_refs) == 1 else None)
+        )
 
-        canonical_input = {
+        canonical_input: dict[str, Any] = {
             "name": cleaned_name,
             "purpose": cleaned_purpose,
             "workspace_refs": cleaned_refs,
         }
+        if cleaned_primary is not None:
+            canonical_input["primary_workspace"] = cleaned_primary
         payload_digest = canonical_payload_digest(canonical_input)
 
         def _tx(conn: sqlite3.Connection) -> tuple[dict[str, Any], str]:
@@ -456,29 +474,54 @@ class ProjectsMutationService:
                 id=_new_id("proj"),
                 name=cleaned_name,
                 purpose=cleaned_purpose,
+                primary_workspace=effective_primary,
                 workspace_refs=cleaned_refs,
                 archived=False,
                 revision=1,
                 created_at=now,
                 updated_at=now,
             )
-            conn.execute(
-                """
-                INSERT INTO projects (
-                    id, name, purpose, workspace_refs_json,
-                    archived, revision, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, 0, ?, ?, ?)
-                """,
-                (
-                    record.id,
-                    record.name,
-                    record.purpose,
-                    json.dumps(record.workspace_refs),
-                    record.revision,
-                    record.created_at.isoformat(),
-                    record.updated_at.isoformat(),
-                ),
+            has_primary = any(
+                str(row[1]) == "primary_workspace"
+                for row in conn.execute("PRAGMA table_info(projects)").fetchall()
             )
+            if has_primary:
+                conn.execute(
+                    """
+                    INSERT INTO projects (
+                        id, name, purpose, primary_workspace, workspace_refs_json,
+                        archived, revision, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?)
+                    """,
+                    (
+                        record.id,
+                        record.name,
+                        record.purpose,
+                        record.primary_workspace,
+                        json.dumps(record.workspace_refs),
+                        record.revision,
+                        record.created_at.isoformat(),
+                        record.updated_at.isoformat(),
+                    ),
+                )
+            else:
+                conn.execute(
+                    """
+                    INSERT INTO projects (
+                        id, name, purpose, workspace_refs_json,
+                        archived, revision, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, 0, ?, ?, ?)
+                    """,
+                    (
+                        record.id,
+                        record.name,
+                        record.purpose,
+                        json.dumps(record.workspace_refs),
+                        record.revision,
+                        record.created_at.isoformat(),
+                        record.updated_at.isoformat(),
+                    ),
+                )
             result_body: dict[str, Any] = {
                 "operation_id": cleaned_op,
                 "replayed": False,
@@ -563,6 +606,7 @@ class ProjectsMutationService:
                     id=current.id,
                     name=current.name,
                     purpose=current.purpose,
+                    primary_workspace=current.primary_workspace,
                     workspace_refs=current.workspace_refs,
                     archived=archived,
                     revision=current.revision + 1,

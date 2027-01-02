@@ -1340,9 +1340,15 @@ class Consolidator:
         return self._locks.setdefault(session_key, asyncio.Lock())
 
     @staticmethod
-    def source_summary_messages(source_messages: list[dict[str, Any]],
-                                previous_summary: str | None) -> list[dict[str, Any]]:
+    def source_summary_messages(
+        source_messages: list[dict[str, Any]],
+        previous_summary: str | None,
+        *,
+        append_delta: bool = False,
+    ) -> list[dict[str, Any]]:
         """Build the exact storage-free auxiliary payload for governor preflight."""
+        from kohaku.session.summary import compaction_summary_prompt
+
         if not source_messages or any(row.get('role') not in {'user', 'assistant', 'tool'}
                                       for row in source_messages):
             raise ValueError('Source summary requires source evidence only')
@@ -1351,15 +1357,19 @@ class Consolidator:
         payload = json.dumps({'previous_summary': previous_summary, 'events': source_messages},
                              ensure_ascii=False, allow_nan=False)
         return [
-            {'role': 'system', 'content': render_template("agent/compaction_summary.md", strip=True)},
+            {'role': 'system', 'content': compaction_summary_prompt(append_delta=append_delta)},
             {'role': 'user', 'content': payload},
         ]
 
     @staticmethod
     def source_prefix_summary_messages(
         historical_prefix: list[dict[str, Any]],
+        *,
+        append_delta: bool = False,
     ) -> list[dict[str, Any]]:
         """Replay one verified native historical prefix as bounded summary context."""
+        from kohaku.session.summary import compaction_summary_prompt
+
         if not historical_prefix or any(
             row.get('role') not in {'system', 'user', 'assistant', 'tool'}
             for row in historical_prefix
@@ -1369,7 +1379,7 @@ class Consolidator:
             *deepcopy(historical_prefix),
             {'role': 'user', 'content': (
                 "Summarize only the historical exchange above.\n\n"
-                + render_template("agent/compaction_summary.md", strip=True)
+                + compaction_summary_prompt(append_delta=append_delta)
             )},
         ]
 
@@ -1381,6 +1391,7 @@ class Consolidator:
         level: int | None = None,
         min_level: int = 0,
         max_chars_budget: int | None = None,
+        append_delta: bool = False,
     ) -> tuple[list[dict[str, Any]], int]:
         """Build progressive flattened-text summary messages without altering source evidence."""
         from kohaku.context.compaction_flatten import render_flattened_source_summary_messages
@@ -1391,6 +1402,7 @@ class Consolidator:
             level=level,
             min_level=min_level,
             max_chars_budget=max_chars_budget,
+            append_delta=append_delta,
         )
 
     @staticmethod

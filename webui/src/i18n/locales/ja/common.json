@@ -1190,8 +1190,11 @@
       "roles": {
         "planning": "計画",
         "coding": "コーディング",
+        "explore": "探索",
+        "review": "レビュー",
         "research": "調査",
-        "writing": "執筆"
+        "writing": "執筆",
+        "utility": "ユーティリティ"
       },
       "locality": {
         "local": "ローカル",

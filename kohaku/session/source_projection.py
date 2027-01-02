@@ -11,6 +11,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any
 
+from kohaku.agent.message_content import normalize_tool_result_content
 from kohaku.attachments.context import media_paths_for_message
 from kohaku.runtime_context import model_history_message, public_history_message
 from kohaku.session.source import (
@@ -166,6 +167,9 @@ def project_events(
         if row.get('role') not in {'user', 'assistant', 'tool'}:
             continue
         content = row.get('content')
+        if row.get('role') == 'tool':
+            content = normalize_tool_result_content(content)
+            row['content'] = content
         if isinstance(content, dict):
             row['content'] = json.dumps(content, ensure_ascii=False)
         row['content'] = content_with_media_breadcrumbs(

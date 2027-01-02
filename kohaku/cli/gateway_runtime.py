@@ -51,6 +51,7 @@ from kohaku.projects.assistant_tools import (
     RememberTool,
 )
 from kohaku.projects.context_provider import (
+    build_project_root_resolver,
     build_projects_runtime_context_provider,
     is_home_assistant_context,
 )
@@ -1103,6 +1104,9 @@ def _run_gateway(
                     )
                     if projects_projection is not None:
                         presentations = PresentationStore(work_store)
+                        agent.set_project_root_resolver(
+                            build_project_root_resolver(work_store=work_store)
+                        )
                         agent.register_runtime_context_provider(
                             build_projects_runtime_context_provider(
                                 work_store=work_store,

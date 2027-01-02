@@ -258,7 +258,7 @@ class ExternalHarnessRunner:
                 session.idle_timer.cancel()
                 session.idle_timer = None
             launch_key = (
-                workspace, request.runtime, request.usage_source, request.policy,
+                workspace, request.runtime, request.usage_source, request.policy, request.private_roots,
                 binding.harness, binding.runtime_generation,
                 request.model_transport,
                 tuple(tool.name for tool in request.bridged_tools),
@@ -940,6 +940,7 @@ class _Turn:
                     await self.request.writer.record_tool_result(KnownToolResult(
                         ordinal, call.id, call.name, result.content, result.content,
                         result_event, result.dispatched,
+                        filesystem_effects=() if result.read_only_failure else None,
                     ))
                     phase = "error" if result.is_error else "end"
                     tool_event: dict[str, Any] = {

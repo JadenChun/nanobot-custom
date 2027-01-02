@@ -40,7 +40,12 @@ from kohaku.session.source import SourceValidationError
 from kohaku.session.source_compaction import SourceCompactionCandidate, SourceSummaryPrefixSelection
 from kohaku.session.source_projection import CheckpointNode, RuntimeNode, source_nodes
 from kohaku.session.source_request import SourceRequestLedger, SourceTranscript
-from kohaku.session.summary import SUMMARY_CONTINUATION_TEXT, SessionSummaryCheckpoint
+from kohaku.session.summary import (
+    SUMMARY_CONTINUATION_TEXT,
+    SessionSummaryCheckpoint,
+    append_summary_segment,
+    can_append_summary_segment,
+)
 from kohaku.utils.llm_runtime import LLMRuntime
 
 if TYPE_CHECKING:
@@ -62,6 +67,7 @@ class _PrefixPlan:
     converted_match: bool | None = None
     selection: SourceSummaryPrefixSelection | None = None
     payload: list[dict[str, Any]] | None = None
+    append_delta: bool = False
 
 
 @dataclass(slots=True)
@@ -90,6 +96,7 @@ class _SelectedFoldChunk:
     call_mode: Literal['prefix', 'canonical']
     call_tools: list[dict[str, Any]] | None
     call_tool_choice: str | dict[str, Any] | None
+    append_delta: bool = False
 
 
 class CompactionEngine(ContextGovernor):
@@ -178,10 +185,21 @@ class CompactionEngine(ContextGovernor):
             return plan
         if prefix_selection.boundary is None:
             raise SourceValidationError('Historical prefix selection has no boundary')
+        prior_summary = (
+            candidate.previous_checkpoint.summary
+            if candidate.previous_checkpoint is not None
+            else None
+        )
+        prefix_append_delta = can_append_summary_segment(
+            prior_summary,
+            max_segments=compaction.max_append_segments,
+        )
         prefix_payload = Consolidator.source_prefix_summary_messages(
             prefix_selection.transcript.messages(),
+            append_delta=prefix_append_delta,
         )
         plan.payload = prefix_payload
+        plan.append_delta = prefix_append_delta
         supports_compat_preview = (
             main_preview is not None
             and getattr(prefix_provider, 'supports_source_summary', False) is True
@@ -319,6 +337,7 @@ class CompactionEngine(ContextGovernor):
         check_deadline: Callable[[], None],
         shrink_factor: float = 1.0,
         char_cap: int | None = None,
+        append_delta: bool = False,
     ) -> tuple[list[dict[str, Any]] | None, int | None, str | None]:
         """Render and fit one Mode 2 flattened auxiliary payload over a closed chunk."""
         from kohaku.agent.memory import Consolidator
@@ -343,6 +362,7 @@ class CompactionEngine(ContextGovernor):
                 previous,
                 min_level=int(FlattenLevel.OUTPUTS_CLIPPED),
                 max_chars_budget=char_budget,
+                append_delta=append_delta,
             )
             fits, rejection = CompactionEngine._measure_auxiliary_fit(
                 state, summary_runtime, compaction, payload,
@@ -359,7 +379,7 @@ class CompactionEngine(ContextGovernor):
             for lvl in range(int(FlattenLevel.OUTPUTS_CLIPPED), int(FlattenLevel.OMITTED) + 1):
                 check_deadline()
                 payload, used_level = Consolidator.flattened_source_summary_messages(
-                    nodes_msgs, previous, level=lvl,
+                    nodes_msgs, previous, level=lvl, append_delta=append_delta,
                 )
                 fits, rejection = CompactionEngine._measure_auxiliary_fit(
                     state, summary_runtime, compaction, payload,
@@ -370,7 +390,7 @@ class CompactionEngine(ContextGovernor):
                 last_rejection = rejection
         if char_budget > 256:
             payload, used_level = Consolidator.flattened_source_summary_messages(
-                nodes_msgs, previous, max_chars_budget=256,
+                nodes_msgs, previous, max_chars_budget=256, append_delta=append_delta,
             )
             fits, rejection = CompactionEngine._measure_auxiliary_fit(
                 state, summary_runtime, compaction, payload,
@@ -394,6 +414,7 @@ class CompactionEngine(ContextGovernor):
         allowance: int,
         deadline: float,
         check_deadline: Callable[[], None],
+        append_delta: bool = False,
     ) -> tuple[int, SummaryEvidence | None, list[dict[str, Any]] | None, str | None]:
         """Binary-search the largest canonical JSON chunk fitting the auxiliary budget."""
         from kohaku.agent.memory import Consolidator
@@ -411,7 +432,9 @@ class CompactionEngine(ContextGovernor):
                 low = index + 1
                 continue
             payload = Consolidator.source_summary_messages(
-                [node.message for node in selected.nodes], previous,
+                [node.message for node in selected.nodes],
+                previous,
+                append_delta=append_delta,
             )
             fits, chunk_reject = CompactionEngine._measure_auxiliary_fit(
                 state, summary_runtime, compaction, payload,
@@ -442,6 +465,7 @@ class CompactionEngine(ContextGovernor):
         check_deadline: Callable[[], None],
         shrink_factor: float = 1.0,
         char_cap: int | None = None,
+        append_delta: bool = False,
     ) -> tuple[int, SummaryEvidence | None, list[dict[str, Any]] | None, int | None, str | None]:
         """Binary-search the largest Mode 2 flattened chunk fitting the auxiliary budget."""
         low = bisect_right(candidate.boundaries, after)
@@ -461,6 +485,7 @@ class CompactionEngine(ContextGovernor):
                     allowance=allowance, aux_input_capacity=aux_input_capacity,
                     deadline=deadline, check_deadline=check_deadline,
                     shrink_factor=shrink_factor, char_cap=char_cap,
+                    append_delta=append_delta,
                 )
                 if full_payload is not None:
                     return full_boundary, full_selected, full_payload, full_level, None
@@ -479,6 +504,7 @@ class CompactionEngine(ContextGovernor):
                 allowance=allowance, aux_input_capacity=aux_input_capacity,
                 deadline=deadline, check_deadline=check_deadline,
                 shrink_factor=shrink_factor, char_cap=char_cap,
+                append_delta=append_delta,
             )
             if payload is not None:
                 best = boundary, selected, payload, used_level
@@ -542,6 +568,7 @@ class CompactionEngine(ContextGovernor):
                 call_mode='prefix',
                 call_tools=tool_definitions,
                 call_tool_choice=call_tool_choice,
+                append_delta=prefix_plan.append_delta,
             )
 
         upper = len(candidate.boundaries)
@@ -550,6 +577,10 @@ class CompactionEngine(ContextGovernor):
         if loop_state.overflow_upper is not None:
             upper = min(upper, loop_state.overflow_upper)
 
+        append_delta = can_append_summary_segment(
+            loop_state.summary,
+            max_segments=compaction.max_append_segments,
+        )
         chosen: int | None = None
         evidence: SummaryEvidence | None = None
         prepared: list[dict[str, Any]] | None = None
@@ -559,6 +590,7 @@ class CompactionEngine(ContextGovernor):
                 state, summary_runtime, compaction, candidate,
                 loop_state.cursor, loop_state.summary, upper,
                 allowance=allowance, deadline=deadline, check_deadline=check_deadline,
+                append_delta=append_delta,
             )
             if (
                 (evidence is None or prepared is None)
@@ -590,6 +622,7 @@ class CompactionEngine(ContextGovernor):
                 allowance=allowance, aux_input_capacity=aux_input_capacity,
                 deadline=deadline, check_deadline=check_deadline,
                 shrink_factor=shrink_factor, char_cap=loop_state.flattened_char_cap,
+                append_delta=append_delta,
             )
             if used_flatten_level is not None:
                 metrics.flatten_level = (
@@ -621,6 +654,7 @@ class CompactionEngine(ContextGovernor):
             call_mode='canonical',
             call_tools=None,
             call_tool_choice=None,
+            append_delta=append_delta,
         )
 
     @staticmethod
@@ -848,6 +882,7 @@ class CompactionEngine(ContextGovernor):
                 pressure_trigger_ratio=settings.pressure_trigger_ratio,
                 target_ratio=settings.target_ratio,
                 summary_generation_tokens=settings.summary_generation_tokens,
+                max_append_segments=settings.max_append_segments,
             ),
             events=events,
         )
@@ -1289,10 +1324,45 @@ class CompactionEngine(ContextGovernor):
                         check_deadline=check_deadline,
                     )
                     continue
-                consumed.append(
-                    ConsumedSummaryChunk(selection.evidence, loop_state.summary, result.summary),
+                next_summary = result.summary
+                appended_candidate = (
+                    append_summary_segment(loop_state.summary, result.summary)
+                    if selection.append_delta and loop_state.summary is not None
+                    else None
                 )
-                loop_state.summary = result.summary
+                if appended_candidate is not None:
+                    next_summary = appended_candidate
+
+                def _measure_rebuilt(summary_text: str) -> int:
+                    rebuilt_transcript = candidate.rebuild(
+                        selection.chosen, CheckpointNode('preview', summary_text),
+                    ).with_runtime(*attempt.request_notes)
+                    preview_result = self._prepared_budget_preview(
+                        state.config,
+                        rebuilt_transcript.messages(),
+                        tool_definitions=tool_definitions,
+                        stream=stream,
+                        tool_choice=tool_choice,
+                        provider_context=provider_context,
+                    )
+                    if preview_result is not None:
+                        return preview_result.measurement.input_tokens
+                    estimated_after, _ = governance.estimate_prompt_tokens_chain(
+                        state.config.provider,
+                        state.config.model,
+                        rebuilt_transcript.messages(),
+                        tool_definitions,
+                    )
+                    return estimated_after
+
+                after_tokens = _measure_rebuilt(next_summary)
+                if appended_candidate is not None and after_tokens >= budget:
+                    next_summary = result.summary
+                    after_tokens = _measure_rebuilt(next_summary)
+                consumed.append(
+                    ConsumedSummaryChunk(selection.evidence, loop_state.summary, next_summary),
+                )
+                loop_state.summary = next_summary
                 loop_state.cursor = selection.chosen
                 loop_state.truncated_boundaries.clear()
                 loop_state.overflow_upper = None
@@ -1303,28 +1373,7 @@ class CompactionEngine(ContextGovernor):
                 loop_state.flattened_char_cap = None
                 loop_state.fold_index += 1
                 metrics.boundary = loop_state.cursor
-                rebuilt = candidate.rebuild(
-                    loop_state.cursor, CheckpointNode('preview', loop_state.summary),
-                ).with_runtime(*attempt.request_notes)
-                rebuilt_preview = self._prepared_budget_preview(
-                    state.config,
-                    rebuilt.messages(),
-                    tool_definitions=tool_definitions,
-                    stream=stream,
-                    tool_choice=tool_choice,
-                    provider_context=provider_context,
-                )
-                if rebuilt_preview is not None:
-                    after_tokens = rebuilt_preview.measurement.input_tokens
-                    metrics.after_tokens = after_tokens
-                else:
-                    after_tokens, _ = governance.estimate_prompt_tokens_chain(
-                        state.config.provider,
-                        state.config.model,
-                        rebuilt.messages(),
-                        tool_definitions,
-                    )
-                    metrics.after_tokens = after_tokens
+                metrics.after_tokens = after_tokens
                 if (not force and after_tokens <= target) or loop_state.cursor == final_boundary:
                     break
             if loop_state.summary is None or loop_state.cursor == candidate.previous_boundary:

@@ -10,6 +10,11 @@ This file documents non-obvious constraints and usage patterns.
 - Large outputs are bounded inline and spilled to readable artifacts via `read_artifact`
 - `restrictToWorkspace` config can limit file access to the workspace
 
+## session history — Compacted Turn Retrieval
+
+- Earlier turns of the current conversation—including compacted history—can be searched with `search_session_history` and inspected verbatim via `read_history_span` (discoverable via `tool_search`)
+- Use these instead of guessing exact errors, flags, or earlier decisions after context compaction
+
 ## cron — Scheduled Reminders
 
 - For personal alerts in Kohaku chat, use tool_search to find the reminders tool. Use notes for personal notes. Please refer to cron skill for usage.

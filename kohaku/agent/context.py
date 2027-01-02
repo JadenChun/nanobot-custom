@@ -190,14 +190,23 @@ class ContextBuilder:
         tool_names: frozenset[str] | None = None,
         tools: ToolRegistry | None = None,
         session: Session | None = None,
+        project_root: Path | None = None,
     ) -> CompiledPrompt:
         """Compile the portable prompt and retain its provider cache boundaries."""
         managed = bool(self.resource_policy and self.resource_policy.managed_mode)
         scope = current_workspace_scope() if managed else None
+        active_scope = scope or current_workspace_scope()
         project = (scope.project_path if scope else workspace or self.workspace).resolve()
+        candidate_root = project_root or (active_scope.project_root if active_scope is not None else None)
+        resolved_project_root: Path | None = None
+        if candidate_root is not None:
+            resolved_candidate = candidate_root.expanduser().resolve()
+            if resolved_candidate != project and project.is_relative_to(resolved_candidate):
+                resolved_project_root = resolved_candidate
         effective_tools = frozenset(tools.tool_names) if tools is not None else tool_names
         snapshot = self._prompt_snapshot(
-            project, managed, include_memory, tools, session, tool_names=effective_tools,
+            project, managed, include_memory, tools, session,
+            tool_names=effective_tools, project_root=resolved_project_root,
         )
         root = self.workspace if managed else (workspace or self.workspace)
         sections = [
@@ -317,12 +326,12 @@ class ContextBuilder:
     def build_system_prompt(
         self, *, channel: str | None = None, workspace: Path | None = None,
         include_memory: bool = True, tool_names: frozenset[str] | None = None,
-        session: Session | None = None,
+        session: Session | None = None, project_root: Path | None = None,
     ) -> str:
         """Return the flattened prompt for compatibility callers."""
         return self.compile_system_prompt(
             channel=channel, workspace=workspace, include_memory=include_memory,
-            tool_names=tool_names, session=session,
+            tool_names=tool_names, session=session, project_root=project_root,
         ).full_system_text
 
     def _prompt_snapshot(
@@ -334,12 +343,14 @@ class ContextBuilder:
         session: Session | None,
         *,
         tool_names: frozenset[str] | None = None,
+        project_root: Path | None = None,
     ) -> SessionPromptSnapshot:
         retain = session is not None and include_memory and session.policy.persist
         if retain and session is not None:
             cached = self._prompt_snapshots.get(session.key)
             if cached is not None and (
                 cached.workspace == project
+                and cached.project_root == project_root
                 and cached.generation == session.generation
                 and cached.incarnation == session.incarnation
             ):
@@ -351,17 +362,20 @@ class ContextBuilder:
                         cached = SessionPromptSnapshot(
                             cached.workspace, cached.generation, cached.incarnation,
                             (*cached.sections, *mcp_sections), cached.source_files,
+                            project_root=cached.project_root,
                         )
                         self._prompt_snapshots[session.key] = cached
                 session.prompt_snapshot = cached
                 return cached
 
         sections, source_files = self._snapshot_sections(
-            project, managed, include_memory, tools, tool_names=tool_names,
+            project, managed, include_memory, tools,
+            tool_names=tool_names, project_root=project_root,
         )
         snapshot = SessionPromptSnapshot(
             project, session.generation if session else 0,
             session.incarnation if session else "", tuple(sections), tuple(source_files),
+            project_root=project_root,
         )
         if retain and session is not None:
             self._prompt_snapshots[session.key] = snapshot
@@ -370,7 +384,7 @@ class ContextBuilder:
 
     def _snapshot_sections(
         self, project: Path, managed: bool, include_memory: bool, tools: ToolRegistry | None,
-        *, tool_names: frozenset[str] | None = None,
+        *, tool_names: frozenset[str] | None = None, project_root: Path | None = None,
     ) -> tuple[list[PromptSection], list[PromptSourceFile]]:
         sections: list[PromptSection] = []
         source_files: list[PromptSourceFile] = []
@@ -393,14 +407,21 @@ class ContextBuilder:
             lambda path: remember(path, agent_home, allow_folder_grants=False),
         ))
         if project != agent_home:
+            project_lines: list[str] = []
+            if project_root is not None and project_root != project:
+                project_lines.append(f"Project root: {project_root}")
+            project_lines.append(f"Working directory: {project}")
+            project_lines.append(
+                "Use it as the default root for project files and relative tool paths."
+            )
             sections.append(PromptSection(
                 "current_project", "session_snapshot",
-                f"# Current Project\n\nWorking directory: {project}\n"
-                "Use it as the default root for project files and relative tool paths.",
+                "# Current Project\n\n" + "\n".join(project_lines),
                 priority=60,
             ))
         instructions = discover_project_instructions(
-            self.workspace, project, validator=validate_project_file,
+            self.workspace, project, project_root=project_root,
+            validator=validate_project_file,
             skip_content=skip_default,
         )
         if instructions:
@@ -701,6 +722,7 @@ class ContextBuilder:
         *,
         channel: str | None = None,
         workspace: Path | None = None,
+        project_root: Path | None = None,
         include_memory: bool = True,
         tool_names: frozenset[str] | None = None,
         tools: ToolRegistry | None = None,
@@ -709,7 +731,8 @@ class ContextBuilder:
         """Build a model transcript while preserving the fresh-turn boundary."""
         root = workspace or self.workspace
         messages = [self._transcript_system_message(
-            channel=channel, workspace=root, include_memory=include_memory,
+            channel=channel, workspace=root, project_root=project_root,
+            include_memory=include_memory,
             tool_names=tool_names, session=session, tools=tools,
         )]
         summary = transcript.session_summary
@@ -736,7 +759,8 @@ class ContextBuilder:
     def build_source_transcript(
         self, transcript: TranscriptInput, *, history: SourceTranscript,
         input_event_id: str | None, channel: str | None = None,
-        workspace: Path | None = None, include_memory: bool = True,
+        workspace: Path | None = None, project_root: Path | None = None,
+        include_memory: bool = True,
         tool_names: frozenset[str] | None = None,
         system_prompt_override: str | None = None,
         include_skill_context: bool = True,
@@ -747,6 +771,7 @@ class ContextBuilder:
         if system_prompt_override is None:
             compiled = self.compile_system_prompt(
                 channel=channel, workspace=workspace or self.workspace,
+                project_root=project_root,
                 include_memory=include_memory, tool_names=tool_names, session=session, tools=tools,
             )
             system = self._system_message(compiled)
@@ -774,6 +799,7 @@ class ContextBuilder:
         *,
         channel: str | None,
         workspace: Path,
+        project_root: Path | None = None,
         include_memory: bool,
         tool_names: frozenset[str] | None,
         session: Session | None,
@@ -781,7 +807,8 @@ class ContextBuilder:
     ) -> dict[str, Any]:
         """Compile both tiers from the effective tool registry once."""
         compiled = self.compile_system_prompt(
-            channel=channel, workspace=workspace, include_memory=include_memory,
+            channel=channel, workspace=workspace, project_root=project_root,
+            include_memory=include_memory,
             tool_names=tool_names, session=session, tools=tools,
         )
         return self._system_message(compiled)

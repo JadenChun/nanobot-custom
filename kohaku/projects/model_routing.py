@@ -26,7 +26,21 @@ from kohaku.session.next_turn_preferences import (
 if TYPE_CHECKING:
     from kohaku.session.manager import JsonlSessionStore
 
-STANDARD_ROUTING_ROLES: tuple[str, ...] = ("planning", "coding", "research", "writing")
+STANDARD_ROUTING_ROLES: tuple[str, ...] = (
+    "planning",
+    "coding",
+    "explore",
+    "review",
+    "research",
+    "writing",
+    "utility",
+)
+FOREGROUND_ROLE_ROUTING_MAP: dict[str, tuple[str, ...]] = {
+    "planner": ("planning",),
+    "worker": ("coding",),
+    "reviewer": ("review",),
+    "explorer": ("explore", "research"),
+}
 ROLE_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 
 ChoiceLifetime = Literal["this_action", "session_default", "role_default"]
@@ -34,9 +48,34 @@ ChoiceLifetime = Literal["this_action", "session_default", "role_default"]
 _DEFAULT_ROLE_DESCRIPTIONS: dict[str, str] = {
     "planning": "Architecture and multi-step planning",
     "coding": "Implementation and debugging",
+    "explore": "Read-only codebase/document scanning and summarization",
+    "review": "Independent read-only audit and verification",
     "research": "Comparison and document review",
     "writing": "Drafting and editing",
+    "utility": "Lightweight background chores (titles, triage, short summaries)",
 }
+
+
+def resolve_foreground_role_default(
+    routing: SuperAgentModelRoutingConfig,
+    role: str,
+) -> tuple[str | None, str | None]:
+    """Return ``(preset_or_None, reasoning_effort_or_None)`` for a foreground delegation role.
+
+    When a role maps to multiple candidate routing keys (for example ``explorer`` ->
+    ``("explore", "research")``), the first configured non-default entry wins.
+    A preset of ``"default"`` returns ``None`` so the caller stays on its parent runtime.
+    """
+    candidates = FOREGROUND_ROLE_ROUTING_MAP.get(role, (role,))
+    for candidate_role in candidates:
+        role_cfg = routing.role_defaults.get(candidate_role)
+        if role_cfg is None:
+            continue
+        preset = role_cfg.preset.strip()
+        effort = role_cfg.reasoning_effort
+        if preset != "default" or effort is not None:
+            return (preset if preset != "default" else None, effort)
+    return None, None
 
 
 class ModelRoutingError(ValueError):
@@ -690,6 +729,7 @@ def update_model_routing_settings(
 
 __all__ = [
     "ChoiceLifetime",
+    "FOREGROUND_ROLE_ROUTING_MAP",
     "ModelRoutingError",
     "ModelRoutingRecheckResult",
     "ROLE_SLUG_RE",
@@ -700,6 +740,7 @@ __all__ = [
     "canonical_routing_preset_name",
     "format_locality_disclosure",
     "recheck_model_choice",
+    "resolve_foreground_role_default",
     "resolve_preset_spec",
     "resolve_routing_choice",
     "superagent_model_routing_payload",

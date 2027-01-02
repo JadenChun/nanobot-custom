@@ -163,16 +163,18 @@ from kohaku.bus.runtime_events import PlanStateChanged
 from kohaku.command import CommandContext, CommandRouter, register_builtin_commands
 from kohaku.command.builtin import USER_SHELL_COMMAND
 from kohaku.command.router import normalize_command_text
-from kohaku.config.schema import AgentDefaults, ModelPresetConfig
+from kohaku.config.schema import AgentDefaults, ModelPresetConfig, SuperAgentModelRoutingConfig
 from kohaku.context.compiler import PromptCompiler
 from kohaku.context.memory_pipeline import (
     MemoryEligibilityChecker,
     MemoryPipeline,
     MemorySearchTool,
 )
+from kohaku.context.project_docs import discover_project_instructions
 from kohaku.context.tool_search import ToolSearchTool
 from kohaku.context.tool_surface import ACTIVATED_TOOLS_METADATA, ToolSurface, ToolSurfaceState
 from kohaku.context.types import TurnKind
+from kohaku.context.workspace_guidance import build_workspace_continuity_block
 from kohaku.cron.session_turns import cron_trigger
 from kohaku.cron.types import CRON_MODEL_PRESET_UNAVAILABLE, cron_model_preset_unavailable
 from kohaku.events import NO_EVENTS, AgentEvent, EventSink
@@ -1003,6 +1005,7 @@ class AgentLoop:
         model_presets: dict[str, ModelPresetConfig] | None = None,
         preset_catalog_loader: preset_helpers.PresetCatalogLoader | None = None,
         model_preset: str | None = None,
+        model_routing: SuperAgentModelRoutingConfig | None = None,
         dream_model_preset: str | None = None,
         preset_snapshot_loader: preset_helpers.PresetSnapshotLoader | None = None,
         turn_delivery_factory: TurnDeliveryFactory | None = None,
@@ -1014,6 +1017,7 @@ class AgentLoop:
         source_compaction_pressure_trigger_ratio: float = 0.80,
         source_compaction_target_ratio: float = 0.50,
         source_compaction_summary_generation_tokens: int | None = None,
+        source_compaction_max_append_segments: int = 3,
         compaction_model: str | None = None,
         memory_phase2_threshold: int = 5,
         max_rollout_summaries: int = 200,
@@ -1105,6 +1109,7 @@ class AgentLoop:
         self._start_time = time.time()
         self._extra_hooks: list[AgentHook] = hooks or []
         self._hook_factories: list[AgentTurnHookFactory] = hook_factories or []
+        self._project_root_resolver: Callable[[RequestContext, Path], Awaitable[Path | None]] | None = None
 
         if fork_dependencies is None:
             fork_dependencies = build_foreground_dependencies(
@@ -1147,8 +1152,16 @@ class AgentLoop:
         self.sessions = session_manager or SessionManager(workspace, sessions_root=effective_root)
         fork_dependencies.foreground_manager.bind_session_owner(self.sessions)
         fork_dependencies.foreground_manager.bind_child_turn_executor(self)
+        self._model_routing: SuperAgentModelRoutingConfig = (
+            model_routing.model_copy(deep=True)
+            if model_routing is not None
+            else SuperAgentModelRoutingConfig()
+        )
         fork_dependencies.foreground_manager.bind_preset_resolver(
             self.runtime_resolver.resolve_preset,
+        )
+        fork_dependencies.foreground_manager.bind_role_defaults_resolver(
+            self._resolve_foreground_role_default,
         )
         fork_dependencies.foreground_manager.set_background_result_sink(
             self.bus.publish_inbound,
@@ -1271,6 +1284,7 @@ class AgentLoop:
         self._source_compaction_summary_generation_tokens = (
             source_compaction_summary_generation_tokens
         )
+        self._source_compaction_max_append_segments = source_compaction_max_append_segments
         if model_preset:
             self.set_model_preset(model_preset, publish_update=False)
         self._register_default_tools(provider_snapshot_loader=provider_snapshot_loader)
@@ -1441,12 +1455,16 @@ class AgentLoop:
             source_compaction_summary_generation_tokens=(
                 defaults.source_compaction.summary_generation_tokens
             ),
+            source_compaction_max_append_segments=(
+                defaults.source_compaction.max_append_segments
+            ),
             compaction_model=defaults.compaction_model,
             memory_phase2_threshold=defaults.dream.phase2_threshold,
             max_rollout_summaries=defaults.dream.max_rollout_summaries,
             tools_config=config.tools,
             model_presets=preset_helpers.configured_model_presets(config),
             model_preset=defaults.model_preset,
+            model_routing=config.superagent.model_routing,
             dream_model_preset=defaults.dream.model_override,
             restart_mode=config.gateway.restart_mode,
             provider_snapshot_loader=provider_snapshot_loader,
@@ -1531,6 +1549,7 @@ class AgentLoop:
             pressure_trigger_ratio=self._source_compaction_pressure_trigger_ratio,
             target_ratio=self._source_compaction_target_ratio,
             summary_generation_tokens=self._source_compaction_summary_generation_tokens,
+            max_append_segments=self._source_compaction_max_append_segments,
         )
         compacted = await self.runner.context_governor.compact_now(
             session.key, writer=writer, runtime=runtime, tools=compaction_tools,
@@ -1560,9 +1579,29 @@ class AgentLoop:
         """Invalidate runtime config for lazy refresh at the next admission."""
         self.runtime_resolver.invalidate()
 
+    def set_model_routing(self, routing: SuperAgentModelRoutingConfig) -> None:
+        """Update in-memory role routing defaults used by foreground delegation."""
+        self._model_routing = routing.model_copy(deep=True)
+
+    def _resolve_foreground_role_default(self, role: str) -> tuple[str | None, str | None]:
+        from kohaku.projects.model_routing import resolve_foreground_role_default
+
+        routing = getattr(self, "_model_routing", None)
+        if routing is None:
+            return None, None
+        return resolve_foreground_role_default(routing, role)
+
     def refresh_runtime_config(self) -> LLMRuntime:
         """Refresh runtime config now and publish the canonical selection."""
         self.runtime_resolver.invalidate()
+        config_path = getattr(self, "_config_path", None)
+        if config_path is not None:
+            try:
+                from kohaku.config.loader import load_config
+
+                self.set_model_routing(load_config(config_path).superagent.model_routing)
+            except Exception as exc:
+                logger.warning("Could not refresh model routing defaults from {}: {}", config_path, exc)
         runtime = self.runtime_resolver.admit()
         self._publish_runtime_selection(runtime)
         return runtime
@@ -3133,6 +3172,13 @@ class AgentLoop:
             run_control=self.run_control,
         )
 
+    def set_project_root_resolver(
+        self,
+        resolver: Callable[[RequestContext, Path], Awaitable[Path | None]] | None,
+    ) -> None:
+        """Configure the async resolver that maps a linked session + folder to its project root."""
+        self._project_root_resolver = resolver
+
     def register_runtime_context_provider(
         self,
         provider: RuntimeContextProvider,
@@ -3595,6 +3641,61 @@ class AgentLoop:
                 for name in hints
             ])))
 
+    async def _resolve_project_root(
+        self,
+        request: RequestContext,
+        active_folder: Path,
+    ) -> Path | None:
+        resolved_active = active_folder.expanduser().resolve(strict=False)
+        scope = request.workspace_scope
+        if scope is not None and scope.project_root is not None:
+            candidate = scope.project_root.expanduser().resolve(strict=False)
+            if candidate != resolved_active and resolved_active.is_relative_to(candidate):
+                return candidate
+        resolver = getattr(self, "_project_root_resolver", None)
+        if resolver is None:
+            return None
+        try:
+            candidate = await resolver(request, resolved_active)
+        except Exception:
+            return None
+        if candidate is None:
+            return None
+        resolved_candidate = candidate.expanduser().resolve(strict=False)
+        if resolved_candidate != resolved_active and resolved_active.is_relative_to(resolved_candidate):
+            return resolved_candidate
+        return None
+
+    def _discover_external_parent_instructions(
+        self,
+        active_folder: Path,
+        project_root: Path | None,
+    ) -> str:
+        if project_root is None or not active_folder.is_dir():
+            return ""
+        policy_obj = self._fork_dependencies.resource_policy
+        managed = bool(policy_obj.managed_mode)
+
+        def _validate(path: Path) -> None:
+            resolved = path.resolve()
+            if not resolved.is_relative_to(path.parent.resolve()):
+                raise PermissionError("Prompt file resolves outside its source folder.")
+            if managed:
+                policy_obj.validate_path(
+                    resolved,
+                    "read",
+                    managed=True,
+                    allow_folder_grants=policy_obj.folder_grants_allowed,
+                )
+
+        return discover_project_instructions(
+            self.workspace,
+            active_folder,
+            project_root=project_root,
+            exclude_leaf=True,
+            validator=_validate,
+        )
+
     async def _resolve_runtime_context_for_request(
         self,
         request: RequestContext,
@@ -3602,6 +3703,8 @@ class AgentLoop:
         *,
         include_skill_context: bool = True,
         include_routing_context: bool = True,
+        include_external_parent_instructions: bool = False,
+        resolved_project_root: Path | None = None,
     ) -> list[RuntimeContextBlock]:
         providers = [
             *tools.get_runtime_context_providers(),
@@ -3614,6 +3717,25 @@ class AgentLoop:
                 "agent/_snippets/format_hint.md", channel=request.channel
             ).strip():
                 blocks.append(RuntimeContextBlock("channel_format", hint, "persist_compact"))
+            active_folder = (
+                request.workspace_scope.project_path
+                if request.workspace_scope is not None
+                else request.workspace
+            )
+            if active_folder is not None:
+                project_root = resolved_project_root
+                if project_root is None:
+                    project_root = await self._resolve_project_root(request, active_folder)
+                parent_instructions = (
+                    self._discover_external_parent_instructions(active_folder, project_root)
+                    if include_external_parent_instructions
+                    else ""
+                )
+                blocks.append(build_workspace_continuity_block(
+                    active_folder,
+                    project_root=project_root,
+                    parent_instructions=parent_instructions,
+                ))
         blocks.extend(runtime_context_blocks_from_metadata(request.metadata))
         blocks.extend(await resolve_runtime_context(providers, request))
         envelope = PromptCompiler.build_turn_envelope(
@@ -5308,10 +5430,16 @@ class AgentLoop:
                 )
             )
         )
+        effective_project_root = await self._resolve_project_root(
+            request_ctx, effective_scope.project_path,
+        )
+        if effective_project_root is not None and effective_scope.project_root != effective_project_root:
+            effective_scope = replace(effective_scope, project_root=effective_project_root)
         transcript_builder = partial(
             self.context.build_transcript,
             channel=request_ctx.channel,
             workspace=self.workspace if managed_prompt else effective_scope.project_path,
+            project_root=effective_project_root,
             include_memory=include_memory,
             tools=effective_tools,
             session=session,
@@ -5478,9 +5606,19 @@ class AgentLoop:
                         workspace_path = effective_scope.project_path
                     else:
                         candidate_ws = effective_scope.project_path.resolve(strict=False)
-                        workspace_path = (
-                            candidate_ws if candidate_ws.is_dir() else self.workspace.resolve(strict=False)
-                        )
+                        if not candidate_ws.is_dir():
+                            spec = get_harness_spec(plan.harness)
+                            label = spec.display_name if spec is not None else "External harness"
+                            error = (
+                                f"{label} cannot run because the saved working folder is missing "
+                                f"or unavailable: {effective_scope.project_path}. Reconnect the "
+                                "folder or select another folder instead of falling back."
+                            )
+                            return AgentRunResult(
+                                error, [], stop_reason="error", error=error,
+                                failure_error_kind="harness_unavailable",
+                            )
+                        workspace_path = candidate_ws
                     turn_scope = (
                         effective_scope
                         if plan.persist_session_binding
@@ -5531,6 +5669,8 @@ class AgentLoop:
                         effective_tools,
                         include_skill_context=run_context.internal_include_skill_context,
                         include_routing_context=True,
+                        include_external_parent_instructions=True,
+                        resolved_project_root=effective_project_root,
                     ))
                     pre_last_event_id = _last_history_event_id(run_context.source_history)
                     resume_entry = (
@@ -5700,6 +5840,7 @@ class AgentLoop:
                     transcript_input, history=run_context.source_history,
                     input_event_id=run_context.source_input_event_id,
                     channel=request_ctx.channel, workspace=effective_scope.project_path,
+                    project_root=effective_project_root,
                     include_memory=session.policy.persist if session is not None else True,
                     tools=tools, session=session,
                     system_prompt_override=run_context.internal_system_prompt,
@@ -5780,6 +5921,9 @@ class AgentLoop:
                 ),
                 source_compaction_summary_generation_tokens=(
                     getattr(self, "_source_compaction_summary_generation_tokens", None)
+                ),
+                source_compaction_max_append_segments=(
+                    getattr(self, "_source_compaction_max_append_segments", 3)
                 ),
                 source_compaction_runtime=(
                     self.compaction_runtime(runtime) if source_writer is not None else None

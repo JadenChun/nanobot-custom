@@ -182,10 +182,16 @@ def _serialize_project_match(
     detail: ProjectDetailResponse | None = None,
 ) -> dict[str, Any]:
     rows = project.project_sessions
+    primary_workspace = project.primary_workspace
+    if primary_workspace is None and len(project.workspace_refs) == 1:
+        primary_workspace = project.workspace_refs[0]
+    reference_workspaces = [ref for ref in project.workspace_refs if ref != primary_workspace]
     result: dict[str, Any] = {
         "project_id": project.id,
         "name": project.name,
         "summary": project.summary,
+        "primary_workspace": primary_workspace,
+        "reference_workspaces": reference_workspaces,
         "workspace_refs": list(project.workspace_refs),
         "revision": project.revision,
         "counts": project.counts.model_dump(mode="json"),
@@ -482,12 +488,27 @@ class ManageChatsTool(Tool):
                 if pid and (not project or project.archived):
                     raise ValueError("Select an active Project.")
                 folder = _text(kwargs, "folder", 4096, optional=True)
-                root = Path(folder).expanduser() if folder else (
-                    Path(project.workspace_refs[0]) if project and project.workspace_refs
-                    else self.creation.sessions.workspace
-                )
+                if folder:
+                    root = Path(folder).expanduser()
+                elif project is not None:
+                    primary = project.resolved_primary_workspace
+                    if primary is not None:
+                        root = Path(primary).expanduser()
+                    elif len(project.workspace_refs) > 1:
+                        choices = ", ".join(project.workspace_refs)
+                        raise ValueError(
+                            f"Project {project.name!r} has multiple folders ({choices}) and no "
+                            "primary folder. Ask the owner which folder to use and pass folder explicitly."
+                        )
+                    else:
+                        root = self.creation.sessions.workspace
+                else:
+                    root = self.creation.sessions.workspace
                 if not root.is_absolute() or not root.is_dir():
-                    raise ValueError("Select an existing absolute folder.")
+                    raise ValueError(
+                        f"Selected folder is missing or unavailable: {root}. "
+                        "Select an existing absolute folder."
+                    )
                 choice = resolve_routing_choice(
                     self.creation.runtime.config,
                     preset_name=_text(kwargs, "model", 128, optional=True) or "default",

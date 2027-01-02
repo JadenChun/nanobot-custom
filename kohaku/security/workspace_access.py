@@ -92,6 +92,7 @@ class WorkspaceScope:
     sandbox_status: WorkspaceSandboxStatus
     source_channel: str | None = None
     selection_source: Literal["user", "tool"] = "user"
+    project_root: Path | None = None
 
     @property
     def project_name(self) -> str:
@@ -104,6 +105,8 @@ class WorkspaceScope:
         }
         if self.selection_source == "tool":
             data["selection_source"] = "tool"
+        if self.project_root is not None and self.project_root != self.project_path:
+            data["project_root"] = str(self.project_root)
         return data
 
     def payload(self) -> dict[str, Any]:
@@ -190,8 +193,22 @@ class WorkspaceScopeResolver:
             return
         metadata_data = cast(dict[str, Any], metadata)
         raw = metadata_data.get(WORKSPACE_SCOPE_METADATA_KEY)
-        if isinstance(raw, dict):
-            session.metadata[WORKSPACE_SCOPE_METADATA_KEY] = dict(cast(dict[str, Any], raw))
+        if not isinstance(raw, dict):
+            return
+        raw_scope = cast(dict[str, Any], raw)
+        existing_raw = session.metadata.get(WORKSPACE_SCOPE_METADATA_KEY)
+        if isinstance(existing_raw, dict) and getattr(msg, "workspace_scope", None) is None:
+            existing_path = cast(dict[str, Any], existing_raw).get("project_path")
+            incoming_path = raw_scope.get("project_path") or raw_scope.get("path")
+            if (
+                isinstance(existing_path, str)
+                and existing_path
+                and isinstance(incoming_path, str)
+                and incoming_path != existing_path
+            ):
+                # Do not let stale message-level metadata replace a saved chat folder.
+                return
+        session.metadata[WORKSPACE_SCOPE_METADATA_KEY] = dict(raw_scope)
 
 
 def workspace_sandbox_status(
@@ -255,6 +272,7 @@ def build_workspace_scope(
     source_channel: str | None = None,
     selection_source: Literal["user", "tool"] = "user",
     preserve_path_identity: bool = False,
+    project_root: str | Path | None = None,
 ) -> WorkspaceScope:
     mode = _normalize_access_mode(access_mode)
     project = Path(project_path).expanduser()
@@ -263,6 +281,16 @@ def build_workspace_scope(
         if preserve_path_identity
         else project.resolve(strict=False)
     )
+    resolved_project_root: Path | None = None
+    if project_root is not None:
+        raw_root = Path(project_root).expanduser()
+        candidate_root = (
+            Path(os.path.abspath(raw_root))
+            if preserve_path_identity
+            else raw_root.resolve(strict=False)
+        )
+        if candidate_root != root and root.is_relative_to(candidate_root):
+            resolved_project_root = candidate_root
     restrict = mode == "restricted"
     return WorkspaceScope(
         project_path=root,
@@ -275,6 +303,7 @@ def build_workspace_scope(
         ),
         source_channel=source_channel,
         selection_source=selection_source,
+        project_root=resolved_project_root,
     )
 
 
@@ -330,6 +359,28 @@ def validate_workspace_scope_payload(
     if not allow_missing and not project.is_dir():
         raise WorkspaceScopeError("project_path must be an existing directory")
 
+    raw_root = scope_data.get("project_root")
+    validated_project_root: Path | None = None
+    if raw_root is not None and raw_root != "":
+        if not isinstance(raw_root, str):
+            raise WorkspaceScopeError("project_root must be a string")
+        if "\0" in raw_root:
+            raise WorkspaceScopeError("project_root contains invalid characters")
+        root_candidate = Path(raw_root).expanduser()
+        if not root_candidate.is_absolute():
+            raise WorkspaceScopeError("project_root must be absolute")
+        root_candidate = (
+            Path(os.path.abspath(root_candidate))
+            if preserve_path_identity
+            else root_candidate.resolve(strict=False)
+        )
+        if not project.is_relative_to(root_candidate):
+            raise WorkspaceScopeError("project_root must contain project_path")
+        if not allow_missing and not root_candidate.is_dir():
+            raise WorkspaceScopeError("project_root must be an existing directory")
+        if root_candidate != project:
+            validated_project_root = root_candidate
+
     raw_mode = scope_data.get("access_mode")
     if raw_mode is None:
         raw_mode = default_access_mode(default_restrict_to_workspace)
@@ -343,6 +394,7 @@ def validate_workspace_scope_payload(
         source_channel=source_channel,
         selection_source=selection_source,
         preserve_path_identity=preserve_path_identity,
+        project_root=validated_project_root,
     )
 
 
@@ -388,15 +440,32 @@ def resolve_effective_workspace_scope(
     source_channel: str | None = None,
     allow_missing_persisted: bool = False,
 ) -> WorkspaceScope:
+    has_session_scope = (
+        isinstance(session_metadata, dict)
+        and WORKSPACE_SCOPE_METADATA_KEY in session_metadata
+        and isinstance(cast(dict[str, Any], session_metadata).get(WORKSPACE_SCOPE_METADATA_KEY), dict)
+    )
     if isinstance(message_metadata, dict) and WORKSPACE_SCOPE_METADATA_KEY in message_metadata:
         message_metadata_data = cast(dict[str, Any], message_metadata)
-        return workspace_scope_from_metadata(
+        msg_scope = workspace_scope_from_metadata(
             message_metadata_data,
             default_workspace=default_workspace,
             default_restrict_to_workspace=default_restrict_to_workspace,
             source_channel=source_channel,
             allow_missing_persisted=allow_missing_persisted,
         )
+        if has_session_scope:
+            session_scope = workspace_scope_from_metadata(
+                session_metadata,
+                default_workspace=default_workspace,
+                default_restrict_to_workspace=default_restrict_to_workspace,
+                source_channel=source_channel,
+                allow_missing_persisted=allow_missing_persisted,
+            )
+            if msg_scope.project_path != session_scope.project_path:
+                # Retain the saved session folder; stale message metadata cannot reset it.
+                return session_scope
+        return msg_scope
     return workspace_scope_from_metadata(
         session_metadata,
         default_workspace=default_workspace,

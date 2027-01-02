@@ -256,6 +256,7 @@ class ProjectOverviewPayload(BaseModel):
     id: str
     name: str
     purpose: str
+    primary_workspace: str | None = None
     workspace_refs: list[str]
     archived: bool
     revision: int
@@ -988,6 +989,7 @@ class ProjectsReadProjection:
                 id=project.id,
                 name=project.name,
                 purpose=project.purpose,
+                primary_workspace=project.resolved_primary_workspace,
                 workspace_refs=list(project.workspace_refs),
                 archived=project.archived,
                 revision=project.revision,

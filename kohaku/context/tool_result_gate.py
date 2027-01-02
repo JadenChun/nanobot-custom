@@ -7,6 +7,7 @@ from typing import Any, cast
 
 from loguru import logger
 
+from kohaku.agent.message_content import normalize_tool_result_content
 from kohaku.utils.helpers import maybe_persist_tool_result
 from kohaku.utils.runtime import ensure_nonempty_tool_result
 
@@ -58,7 +59,9 @@ class ToolResultGate:
     def normalize(
         self, tool_call_id: str, tool_name: str, result: Any, *, persist: bool = True,
     ) -> Any:
-        content = ensure_nonempty_tool_result(tool_name, result)
+        content = ensure_nonempty_tool_result(
+            tool_name, normalize_tool_result_content(result),
+        )
         if tool_name == "read_artifact":
             return content
         oversized = {
