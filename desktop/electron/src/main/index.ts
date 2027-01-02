@@ -42,6 +42,7 @@ import {
 } from "./lifecycle";
 import { createMicrophone } from "./microphone";
 import { GatewayOrigin, installNavigationPolicy, isGatewayPage, REMOTE_SCHEME } from "./navigation";
+import { GATEWAY_SCHEME } from "./remote-scheme";
 import { installPageLoadHooks } from "./page-load";
 import { defaultRoots, load } from "./preferences";
 import {
@@ -165,6 +166,7 @@ async function start(): Promise<void> {
 
   protocol.registerSchemesAsPrivileged([
     { scheme: REMOTE_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
+    { scheme: GATEWAY_SCHEME, privileges: { standard: true, secure: true } },
     { scheme: SETUP_SCHEME, privileges: { standard: true, secure: true } },
   ]);
 

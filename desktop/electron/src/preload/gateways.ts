@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from "electron";
 
-if (process.isMainFrame && location.protocol === "file:") {
+if (process.isMainFrame && location.origin === "kohaku-gateway://picker") {
   contextBridge.exposeInMainWorld("gateways", {
     invoke: (action: string, ...args: string[]) => ipcRenderer.invoke("gateway-picker", action, ...args),
     listen: (callback: (message: string, login: boolean, busy: boolean) => void) => {

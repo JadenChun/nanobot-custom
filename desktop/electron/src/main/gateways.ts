@@ -1,39 +1,26 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, net, powerMonitor, safeStorage, session, shell } from "electron";
-import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
-import { join, resolve, sep } from "node:path";
-import { pathToFileURL } from "node:url";
+import { app, BrowserWindow, dialog, ipcMain, Menu, powerMonitor, safeStorage, session, shell } from "electron";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { deleteChoiceFile, readChoiceFile, writeChoiceFile } from "./choice-file";
 import { installEditContextMenu } from "./context-menu";
 import { applicationMenuTemplate, installQuitShortcut, installZoomShortcuts } from "./lifecycle";
 import { type GatewayOrigin, REMOTE_SCHEME } from "./navigation";
 import { defaultRoots, preferencePath } from "./preferences";
 import { createProfile, parseTarget, RemoteClient, type Profile } from "./remote-client";
+import {
+  buildRemoteCsp,
+  GATEWAY_PICKER_CSP,
+  GATEWAY_PICKER_HOST,
+  GATEWAY_PICKER_URL,
+  GATEWAY_SCHEME,
+  serveSchemeFile,
+} from "./remote-scheme";
 
 const roots = defaultRoots();
 const scheme = REMOTE_SCHEME;
 const profileFile = "remote-gateways";
 const selectionFile = "selected-gateway";
 const maxProfilesSize = 128 * 1024;
-
-function inlineScriptHashes(htmlPath: string): string[] {
-  try {
-    const html = readFileSync(htmlPath, "utf8");
-    const hashes: string[] = [];
-    const regex = /<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi;
-    let match: RegExpExecArray | null;
-    while ((match = regex.exec(html)) !== null) {
-      const body = match[1] ?? "";
-      if (body.length > 0) {
-        const hash = createHash("sha256").update(body, "utf8").digest("base64");
-        hashes.push(`'sha256-${hash}'`);
-      }
-    }
-    return hashes;
-  } catch {
-    return [];
-  }
-}
 
 function profiles(): Profile[] {
   const data = readChoiceFile(roots, profileFile, maxProfilesSize);
@@ -84,7 +71,7 @@ export class Gateways {
   private opening = false;
   private switching = false;
   private readonly base = app.getAppPath();
-  private readonly page = join(this.base, "gateway", "index.html");
+  private readonly pickerRoot = join(this.base, "gateway");
   private readonly directory = join(app.getPath("userData"), "tailnet");
   private readonly helper = join(app.isPackaged ? process.resourcesPath : join(this.base, "dist"), "kohaku-tsnet");
 
@@ -100,7 +87,7 @@ export class Gateways {
     });
     ipcMain.handle("gateway-picker", async (event, action, value, code) => {
       if (event.sender !== this.picker?.webContents || event.senderFrame !== event.sender.mainFrame ||
-          event.senderFrame.url !== pathToFileURL(this.page).href) throw Error("Invalid window");
+          event.senderFrame.url !== GATEWAY_PICKER_URL) throw Error("Invalid window");
       if (this.switching) return;
       if (action === "list") {
         const items = [{ id: "", name: "This computer · Local" }];
@@ -181,17 +168,36 @@ export class Gateways {
 
   choose() {
     if (this.picker) return this.reveal();
+    const pickerSession = session.fromPartition("kohaku-gateway-picker");
+    pickerSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+    pickerSession.setPermissionCheckHandler(() => false);
+    if (pickerSession.protocol.isProtocolHandled(GATEWAY_SCHEME)) {
+      pickerSession.protocol.unhandle(GATEWAY_SCHEME);
+    }
+    pickerSession.protocol.handle(GATEWAY_SCHEME, request =>
+      serveSchemeFile({
+        scheme: GATEWAY_SCHEME,
+        host: GATEWAY_PICKER_HOST,
+        root: this.pickerRoot,
+        requestUrl: request.url,
+        method: request.method,
+        csp: GATEWAY_PICKER_CSP,
+      }),
+    );
     const picker = this.picker = new BrowserWindow({
       width: 460, height: 560, minWidth: 360, minHeight: 420, autoHideMenuBar: true,
-      webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false,
+      webPreferences: { session: pickerSession, sandbox: true, contextIsolation: true, nodeIntegration: false,
         preload: join(this.base, "dist/preload/gateways.js") },
     });
-    picker.on("closed", () => { this.picker = undefined;
+    picker.on("closed", () => {
+      pickerSession.protocol.unhandle(GATEWAY_SCHEME);
+      this.picker = undefined;
       this.cancel();
-      this.discardDraft(); });
+      this.discardDraft();
+    });
     installEditContextMenu(picker.webContents, template =>
       Menu.buildFromTemplate(template).popup({ window: picker }));
-    void picker.loadFile(this.page);
+    void picker.loadURL(GATEWAY_PICKER_URL);
   }
 
   private progress(message: string, login = false, busy = true) {
@@ -263,36 +269,22 @@ export class Gateways {
     const partition = session.fromPartition("remote-" + profile.id);
     const root = app.isPackaged ? join(this.base, "web") : resolve(this.base, "../../kohaku/web/dist");
     const host = new URL(profile.origin).host;
-    const scriptHashes = inlineScriptHashes(join(root, "index.html"));
-    const scriptSrc = ["'self'", ...scriptHashes].join(" ");
-    const csp = `default-src 'self'; script-src ${scriptSrc}; connect-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'`;
+    const csp = buildRemoteCsp(join(root, "index.html"));
     partition.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
     partition.setPermissionCheckHandler(() => false);
-    partition.protocol.handle(scheme, async request => {
-      const url = new URL(request.url);
-      let pathname: string;
-      try {
-        pathname = decodeURIComponent(url.pathname);
-      } catch {
-        return new Response(null, { status: 400 });
-      }
-      if (pathname === "/") pathname = "/index.html";
-      if (pathname.includes("\0") || pathname.includes("\\"))
-        return new Response(null, { status: 403 });
-      const path = resolve(root, "." + pathname);
-      if (url.host !== host || !path.startsWith(root + sep) || request.method !== "GET")
-        return new Response(null, { status: 403 });
-      if (!existsSync(path))
-        return new Response(null, { status: 404, headers: { "Content-Security-Policy": csp } });
-      try {
-        const response = await net.fetch(pathToFileURL(path).href);
-        const headers = new Headers(response.headers);
-        headers.set("Content-Security-Policy", csp);
-        return new Response(response.body, { status: response.status, headers });
-      } catch {
-        return new Response(null, { status: 404, headers: { "Content-Security-Policy": csp } });
-      }
-    });
+    if (partition.protocol.isProtocolHandled(scheme)) {
+      partition.protocol.unhandle(scheme);
+    }
+    partition.protocol.handle(scheme, request =>
+      serveSchemeFile({
+        scheme,
+        host,
+        root,
+        requestUrl: request.url,
+        method: request.method,
+        csp,
+      }),
+    );
     const chat = this.chat = new BrowserWindow({
       width: 1120, height: 780, minWidth: 480, minHeight: 380,
       title: "Kohaku · " + host, webPreferences: { session: partition, sandbox: true,
