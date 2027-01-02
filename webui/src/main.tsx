@@ -42,11 +42,13 @@ let appReady = false;
 const injectedMobileTransport = (window as Window & { nanobotMobileTransport?: MobileTransport })
   .nanobotMobileTransport;
 if (injectedMobileTransport) {
-  installMobileRuntime(createMobileRuntime(injectedMobileTransport));
+  const runtime = createMobileRuntime(injectedMobileTransport);
+  if (window.kohakuGateway) runtime.markAccessFresh?.();
+  installMobileRuntime(runtime);
 }
 
 initializeLoopbackRuntimeHost();
-if (isMobileRuntimeActive()) document.documentElement.classList.add("mobile-runtime");
+if (isMobileRuntimeActive() && !window.kohakuGateway) document.documentElement.classList.add("mobile-runtime");
 if (window.kohakuDesktop?.windowControlsOverlay) {
   document.documentElement.classList.add("desktop-window-controls");
 }

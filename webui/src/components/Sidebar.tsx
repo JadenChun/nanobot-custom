@@ -5,6 +5,8 @@ import {
   useState,
 } from "react";
 import {
+  Server,
+  ChevronDown,
   Archive,
   CalendarClock,
   Images,
@@ -34,6 +36,12 @@ import type {
   SidebarViewState,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
+
+declare global {
+  interface Window {
+    kohakuGateway?: { name: string; choose(): void };
+  }
+}
 
 interface SidebarProps {
   sessions: ChatSummary[];
@@ -200,6 +208,21 @@ export function Sidebar(props: SidebarProps) {
           collapsed && "flex w-14 flex-col items-center px-0",
         )}
       >
+        {typeof window !== "undefined" && window.kohakuGateway && (
+          <button
+            type="button"
+            data-testid="sidebar-gateway-button"
+            title={window.kohakuGateway.name}
+            aria-label={t("sidebar.gateway", { defaultValue: "Choose gateway" })}
+            className={cn("flex h-9 w-full items-center gap-2 rounded-lg px-3 text-sm hover:bg-sidebar-accent",
+              collapsed && "justify-center px-0")}
+            onClick={() => window.kohakuGateway?.choose()}
+          >
+            <Server size={16} className="shrink-0" />
+            {!collapsed && <><span className="flex-1 truncate text-left">{window.kohakuGateway.name}</span>
+              <ChevronDown size={14} /></>}
+          </button>
+        )}
         {props.onGoHome ? (
           <div
             data-testid="sidebar-kohaku-home"

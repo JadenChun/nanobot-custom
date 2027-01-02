@@ -73,6 +73,20 @@ describe("navigation policy", () => {
     expect(classify(chat, url("http://127.0.0.1:18882/"))).toBe("denied");
   });
 
+  it("navigation_allows_matching_kohaku_remote_origin_only", () => {
+    const selected = url("kohaku-remote://desktop.example.ts.net/");
+    const same = url("kohaku-remote://desktop.example.ts.net/index.html");
+    const otherHost = url("kohaku-remote://other.example.ts.net/index.html");
+    const external = url("https://example.invalid/");
+
+    expect(classifyLink(same, setup, selected)).toBe("in-app");
+    expect(classifyLink(otherHost, setup, selected)).toBe("denied");
+    expect(classifyLink(external, setup, selected)).toBe("external");
+    expect(classifyLink(same, setup, null)).toBe("denied");
+    expect(isGatewayPage(same, selected)).toBe(true);
+    expect(isGatewayPage(otherHost, selected)).toBe(false);
+  });
+
   it("navigation_rejects_credentials_even_for_selected_origin", () => {
     const selected = url("http://127.0.0.1:8765/");
     const credentialed = url("http://127.0.0.1:8765/chat");

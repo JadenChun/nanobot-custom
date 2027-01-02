@@ -22,6 +22,10 @@ declare global {
       invoke: (command: string, args?: Record<string, unknown>) => Promise<unknown>;
       onState: (callback: (state: DesktopState) => void) => void;
     };
+    kohakuGateway?: {
+      name: string;
+      choose: () => void;
+    };
   }
 }
 
@@ -47,6 +51,7 @@ const workspace = $("workspace") as HTMLInputElement;
 const connect = $("connect") as HTMLButtonElement;
 const retry = $("retry") as HTMLButtonElement;
 const openChat = $("open-chat") as HTMLButtonElement;
+const chooseGateway = $("choose-gateway") as HTMLButtonElement;
 const change = $("change") as HTMLButtonElement;
 const quit = $("quit") as HTMLButtonElement;
 const detail = $("detail");
@@ -233,6 +238,13 @@ retry.addEventListener("click", async () => {
 openChat.addEventListener("click", async () => {
   await invoke("open_chat");
 });
+
+if (window.kohakuGateway) {
+  chooseGateway.hidden = false;
+  chooseGateway.addEventListener("click", () => {
+    window.kohakuGateway?.choose();
+  });
+}
 
 change.addEventListener("click", async () => {
   try {

@@ -82,3 +82,15 @@ export function writeChoiceFile(roots: Roots, name: string, value: string): void
     // Not saved.
   }
 }
+
+/** Removes the choice file if it exists. */
+export function deleteChoiceFile(roots: Roots, name: string): void {
+  const path = choicePath(roots, name);
+  if (path === null) return;
+  try {
+    unlinkSync(path);
+    syncAndClose(openSync(dirname(path), constants.O_RDONLY));
+  } catch {
+    // Missing or already removed.
+  }
+}

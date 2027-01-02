@@ -17,11 +17,17 @@ asar: true
 # asar integrity covers them.
 files:
   - dist/**
+  - "!dist/kohaku-tsnet"
+  - gateway/**
+  - from: ../../kohaku/web/dist
+    to: web
   - package.json
   - from: ../ui/dist
     to: ui
 
 extraResources:
+  - from: dist/kohaku-tsnet
+    to: kohaku-tsnet
   - from: build/icon.png
     to: icon.png
   - from: build/LICENSE

@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; form-action 'none'">
+<title>Gateways</title><link rel="stylesheet" href="style.css"></head>
+<body>
+<h1>Choose a gateway</h1>
+<p>Chats, files and models belong to the selected gateway.</p>
+<div id="list"></div>
+<details id="add"><summary>＋ Add a remote gateway</summary>
+<p>On the host, open Settings → Remote Access. Paste its pairing link or enter its HTTPS address and setup code.</p>
+<form autocomplete="off">
+<label>Pairing link or Tailscale address<input id="address" required placeholder="https://machine.tailnet.ts.net" spellcheck="false"></label>
+<label id="codeField">Setup code<input id="code" inputmode="numeric" maxlength="8" placeholder="8 digits"></label>
+<button class="primary">Pair gateway</button>
+</form></details>
+<p id="message" role="status"></p>
+<button hidden id="login" class="primary">Sign in to Tailscale</button>
+<button hidden id="cancel">Cancel</button>
+<script src="picker.js"></script></body></html>

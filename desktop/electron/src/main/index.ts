@@ -1,3 +1,4 @@
+import { Gateways, gatewayMenu } from "./gateways";
 import { join } from "node:path";
 import {
   app,
@@ -33,7 +34,6 @@ import {
 import { runtimeFiles, userDataDirectory } from "./install-manifest";
 import { pushState, registerIpc } from "./ipc";
 import {
-  applicationMenuTemplate,
   createQuitFlow,
   installHideOnClose,
   installQuitShortcut,
@@ -41,7 +41,7 @@ import {
   WindowLifecycle,
 } from "./lifecycle";
 import { createMicrophone } from "./microphone";
-import { GatewayOrigin, installNavigationPolicy, isGatewayPage } from "./navigation";
+import { GatewayOrigin, installNavigationPolicy, isGatewayPage, REMOTE_SCHEME } from "./navigation";
 import { installPageLoadHooks } from "./page-load";
 import { defaultRoots, load } from "./preferences";
 import {
@@ -164,6 +164,7 @@ async function start(): Promise<void> {
   if (process.env.KOHAKU_DESKTOP_DISABLE_GPU === "1") app.disableHardwareAcceleration();
 
   protocol.registerSchemesAsPrivileged([
+    { scheme: REMOTE_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
     { scheme: SETUP_SCHEME, privileges: { standard: true, secure: true } },
   ]);
 
@@ -202,10 +203,16 @@ async function start(): Promise<void> {
   const partition = windowPartition(process.platform);
   const windowSession =
     partition === null ? session.defaultSession : session.fromPartition(partition);
-  let window: BrowserWindow | null = null;
   const roots = defaultRoots();
-  // Before the window: the saved theme decides `prefers-color-scheme` for its first page.
+  // Before any window (including the gateway picker or remote chat): the saved theme decides `prefers-color-scheme`.
   nativeTheme.themeSource = readThemeChoice(roots);
+  let window: BrowserWindow | null = null;
+  const gateways = instance ? new Gateways(() => app.quit(), () => window, gateway) : null;
+  if (gateways?.shouldChoose()) {
+    secondLaunch.attach(() => gateways.reveal());
+    gateways.startRemote();
+    return;
+  }
   const backgrounds = readWindowBackgrounds(join(setupRoot, "theme.json"));
   installThemeBridge({
     ipcMain,
@@ -356,8 +363,7 @@ async function start(): Promise<void> {
   // A click on the Dock icon.
   app.on("activate", () => host.revealWindow());
   // Replaces Electron's default menu, which offers Reload and DevTools.
-  const menu = applicationMenuTemplate(process.platform, () => controller.quit());
-  Menu.setApplicationMenu(menu === null ? null : Menu.buildFromTemplate(menu));
+  gatewayMenu(() => controller.quit(), () => gateways?.choose());
   registerIpc(ipcMain, {
     controller,
     showOpenDialog: (options) =>

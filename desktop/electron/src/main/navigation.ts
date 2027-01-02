@@ -24,10 +24,12 @@ export function isSafeExternal(url: URL): boolean {
   );
 }
 
+export const REMOTE_SCHEME = "kohaku-remote";
+
 function sameOrigin(target: URL, other: URL): boolean {
   // `origin` is the string "null" for every opaque origin, so those must never compare equal.
-  // The setup scheme is opaque to the URL parser but is a real origin in Chromium.
-  if (other.protocol === `${SETUP_SCHEME}:`) {
+  // The setup and remote schemes are opaque to the URL parser but are real origins in Chromium.
+  if (other.protocol === `${SETUP_SCHEME}:` || other.protocol === `${REMOTE_SCHEME}:`) {
     return target.protocol === other.protocol && target.host === other.host;
   }
   return other.origin !== "null" && target.origin === other.origin;

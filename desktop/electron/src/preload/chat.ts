@@ -25,6 +25,10 @@ function pick(value: unknown, names: readonly string[]): Fields {
 }
 
 if (preloadBridge(location.origin) === "desktop") {
+  contextBridge.exposeInMainWorld("kohakuGateway", {
+    name: "This computer",
+    choose: () => ipcRenderer.send("choose-gateway"),
+  });
   contextBridge.exposeInMainWorld(
     "kohakuDesktop",
     Object.freeze({

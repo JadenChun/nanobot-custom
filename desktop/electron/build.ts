@@ -12,6 +12,8 @@ await rm(resolve(root, "dist"), { recursive: true, force: true });
 // Each entry is built on its own: a sandboxed preload cannot require sibling chunks.
 const entries = [
   ["src/main/index.ts", "dist/main"],
+  ["src/preload/gateways.ts", "dist/preload"],
+  ["src/preload/remote.ts", "dist/preload"],
   ["src/preload/setup.ts", "dist/preload"],
   ["src/preload/chat.ts", "dist/preload"],
 ] as const;
@@ -30,6 +32,9 @@ for (const [entry, outdir] of entries) {
   }
 }
 
+run(["go", "build", "-trimpath", "-o", resolve(root, "dist/kohaku-tsnet"), "./cmd/desktop"],
+  resolve(root, "../../mobile/native-network"));
+
 // What `--check-install` reads in a packaged build, where it must be inside app.asar.
 await copyFile(resolve(root, "../backend-compat.json"), resolve(root, "dist/backend-compat.json"));
 
@@ -47,6 +52,9 @@ async function pack(target: string | undefined, extra: string[]): Promise<void> 
     console.error("usage: bun build.ts [--pack dir|mac|linux [electron-builder arguments]]");
     process.exit(2);
   }
+  const web = resolve(root, "../../webui");
+  run([process.execPath, "install", "--frozen-lockfile"], web);
+  run([process.execPath, "run", "build"], web);
   const ui = resolve(root, "../ui");
   // The setup page has no dependencies, so it needs no install step.
   run([process.execPath, "run", "build"], ui);
