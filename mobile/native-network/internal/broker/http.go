@@ -196,7 +196,12 @@ func isStaleConnError(err error) bool {
 	lower := strings.ToLower(err.Error())
 	return strings.Contains(lower, "connection reset") ||
 		strings.Contains(lower, "broken pipe") ||
-		strings.Contains(lower, "use of closed network connection")
+		strings.Contains(lower, "use of closed network connection") ||
+		strings.Contains(lower, "http2: client connection lost") ||
+		strings.Contains(lower, "http2: client conn not usable") ||
+		strings.Contains(lower, "http2: server sent goaway") ||
+		strings.Contains(lower, "client connection force closed") ||
+		strings.Contains(lower, "stream error:")
 }
 
 func (c *Core) emitHTTPError(id uint64, code, message string, status int) {

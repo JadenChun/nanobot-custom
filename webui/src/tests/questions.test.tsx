@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SessionQuestionCard } from '@/components/thread/SessionQuestionCard'
@@ -220,5 +220,91 @@ describe('SessionQuestions placement variants', () => {
     expect(screen.getByTestId('session-questions-banner').className).toContain('absolute')
     expect(screen.getByText('First question')).toBeTruthy()
     expect(screen.getByText('Second question')).toBeTruthy()
+  })
+
+  it.each(['nanobot-native-resume', 'online', 'pageshow'])(
+    'retries and clears the error banner on %s',
+    async (eventName) => {
+      const fetchMock = vi.fn()
+        .mockRejectedValueOnce(new Error('network'))
+        .mockResolvedValueOnce(new Response(JSON.stringify({ items: [] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }))
+      vi.stubGlobal('fetch', fetchMock)
+
+      const transport = { requestMutation: vi.fn().mockResolvedValue({}) }
+      render(
+        <SessionQuestions
+          variant="dock"
+          transport={transport}
+          getToken={() => 'tok'}
+          sessionKey="session-1"
+          titleFor={(key) => `Title ${key}`}
+          connected
+        />,
+      )
+
+      await waitFor(() => expect(screen.getByRole('button', { name: /Could not load questions\. Retry/i })).toBeTruthy())
+
+      fireEvent(window, new Event(eventName))
+
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
+      await waitFor(() => expect(screen.queryByRole('button', { name: /Could not load questions\. Retry/i })).toBeNull())
+    },
+  )
+
+  it('clears a stale error banner when disconnected and re-fetches on reconnect', async () => {
+    const fetchMock = vi.fn()
+      .mockRejectedValueOnce(new Error('network'))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        items: [request([{ prompt: 'Recovered question', options: [{ label: 'Yes' }] }])],
+      }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const transport = { requestMutation: vi.fn().mockResolvedValue({}) }
+    const { rerender } = render(
+      <SessionQuestions
+        variant="dock"
+        transport={transport}
+        getToken={() => 'tok'}
+        sessionKey="session-1"
+        titleFor={(key) => `Title ${key}`}
+        connected
+      />,
+    )
+
+    await waitFor(() => expect(screen.getByRole('button', { name: /Could not load questions\. Retry/i })).toBeTruthy())
+
+    rerender(
+      <SessionQuestions
+        variant="dock"
+        transport={transport}
+        getToken={() => 'tok'}
+        sessionKey="session-1"
+        titleFor={(key) => `Title ${key}`}
+        connected={false}
+      />,
+    )
+
+    await waitFor(() => expect(screen.queryByRole('button', { name: /Could not load questions\. Retry/i })).toBeNull())
+
+    rerender(
+      <SessionQuestions
+        variant="dock"
+        transport={transport}
+        getToken={() => 'tok'}
+        sessionKey="session-1"
+        titleFor={(key) => `Title ${key}`}
+        connected
+      />,
+    )
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(screen.getByText('Recovered question')).toBeTruthy())
+    expect(screen.queryByRole('button', { name: /Could not load questions\. Retry/i })).toBeNull()
   })
 })

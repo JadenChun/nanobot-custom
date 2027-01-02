@@ -199,6 +199,7 @@ export function createMobileRuntime(transport: MobileTransport): MobileRuntime &
   // Register credential work synchronously when requested. New adapters capture
   // this phase only, never the later wait for ordered native socket cleanup.
   let credentialMaintenance = Promise.resolve();
+  let maintenanceInFlight = 0;
   let socketWork = Promise.resolve();
   // Keep native admission behind prior closes, including cleanup of an ID
   // returned after its adapter was retired. HTTP traffic is independent.
@@ -220,7 +221,11 @@ export function createMobileRuntime(transport: MobileTransport): MobileRuntime &
   // Keep unsent messages in the client's queue until this socket is usable or
   // retired. A replacement only waits for credentials, never its own opening.
   const guardSends = (active: MobileWebSocket[], work: Promise<void>) => {
-    credentialMaintenance = work.catch(() => undefined);
+    maintenanceInFlight += 1;
+    const settled = work.catch(() => undefined).finally(() => {
+      maintenanceInFlight -= 1;
+    });
+    credentialMaintenance = settled;
     for (const socket of active) socket.holdSends(credentialMaintenance);
   };
 
@@ -324,9 +329,38 @@ export function createMobileRuntime(transport: MobileTransport): MobileRuntime &
     return work;
   };
 
+  const isTransientNetworkError = (error: unknown): boolean =>
+    error instanceof MobileRuntimeError && error.message === "network";
+
   const request = async (input: MobileHttpRequest, timeoutMs = 30_000): Promise<MobileHttpResponse> => {
-    const generation = accessGeneration;
-    let response = await execute(input, timeoutMs);
+    while (maintenanceInFlight > 0) {
+      await credentialMaintenance;
+    }
+    let generation = accessGeneration;
+    let response: MobileHttpResponse;
+    try {
+      response = await execute(input, timeoutMs);
+    } catch (error) {
+      if (input.method !== "GET" || disposed || !isTransientNetworkError(error)) {
+        throw error;
+      }
+      if (maintenanceInFlight > 0) {
+        while (maintenanceInFlight > 0) {
+          await credentialMaintenance;
+        }
+        generation = accessGeneration;
+        response = await execute(input, timeoutMs);
+      } else if (
+        input.operation !== "mobile_handshake"
+        && [...sockets].some((socket) => !socket.isRetired())
+      ) {
+        await runtime.recover();
+        generation = accessGeneration;
+        response = await execute(input, timeoutMs);
+      } else {
+        throw error;
+      }
+    }
     if (response.status === 401 && await restoreAccess(generation)) {
       response = await execute(input, timeoutMs);
     }

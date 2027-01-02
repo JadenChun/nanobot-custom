@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -912,5 +913,35 @@ func TestHTTPRequestCountIsBounded(t *testing.T) {
 		Path:      "/fixture/v1/read",
 	}); err != ErrQueueFull {
 		t.Fatalf("request count bound: %v", err)
+	}
+}
+
+func TestIsStaleConnError(t *testing.T) {
+	stale := []error{
+		io.EOF,
+		io.ErrUnexpectedEOF,
+		errors.New("read tcp 127.0.0.1:1234->127.0.0.1:443: read: connection reset by peer"),
+		errors.New("http2: client connection lost"),
+		errors.New("http2: client conn not usable"),
+		errors.New("http2: server sent GOAWAY and closed the connection"),
+		errors.New("http2: client connection force closed via ClientConn.Close"),
+		errors.New("stream error: stream ID 1; INTERNAL_ERROR"),
+	}
+	for _, err := range stale {
+		if !isStaleConnError(err) {
+			t.Errorf("expected stale conn error for %q", err)
+		}
+	}
+
+	notStale := []error{
+		context.DeadlineExceeded,
+		context.Canceled,
+		errors.New("x509: certificate signed by unknown authority"),
+		errors.New("tls: handshake failure"),
+	}
+	for _, err := range notStale {
+		if isStaleConnError(err) {
+			t.Errorf("expected non-stale conn error for %q", err)
+		}
 	}
 }

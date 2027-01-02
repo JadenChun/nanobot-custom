@@ -38,17 +38,31 @@ export function SessionQuestions({
   }, [connected, getToken]);
 
   useEffect(() => {
+    if (!connected) {
+      setFailed(false);
+      return;
+    }
     void refresh();
-    window.addEventListener("questions-invalidated", refresh);
-    window.addEventListener("focus", refresh);
+    const events = [
+      "questions-invalidated",
+      "focus",
+      "pageshow",
+      "online",
+      "nanobot-native-resume",
+      "nanobot:desktop-gateway-ready",
+    ];
+    for (const event of events) {
+      window.addEventListener(event, refresh);
+    }
     document.addEventListener("visibilitychange", refresh);
     return () => {
       version.current++;
-      window.removeEventListener("questions-invalidated", refresh);
-      window.removeEventListener("focus", refresh);
+      for (const event of events) {
+        window.removeEventListener(event, refresh);
+      }
       document.removeEventListener("visibilitychange", refresh);
     };
-  }, [refresh]);
+  }, [connected, refresh]);
 
   const visible = items.filter(item => sessionKey === null || item.session_key === sessionKey);
   if (!visible.length && !failed) return null;

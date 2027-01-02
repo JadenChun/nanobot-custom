@@ -936,3 +936,99 @@ describe("native completion admission", () => {
     expect(fixture.cancel).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("mobile request maintenance fencing and transient recovery", () => {
+  it("waits for in-flight credential maintenance before issuing a request", async () => {
+    const fixture = socketTransportFixture();
+    const refreshGate = deferred<boolean>();
+    const httpCalls: Array<{ path: string; id: number }> = [];
+    let nextId = 0;
+    const transport: MobileTransport = {
+      ...fixture.transport,
+      refresh: vi.fn(() => refreshGate.promise),
+      http: vi.fn(async (req) => {
+        const id = ++nextId;
+        httpCalls.push({ path: req.path, id });
+        return id;
+      }),
+    };
+    const runtime = createMobileRuntime(transport);
+    const socket = runtime.createWebSocket("wss://host/mobile/v1/ws");
+    await vi.waitFor(() => expect(socket.readyState).toBe(1));
+
+    const renewing = runtime.renew();
+    await vi.waitFor(() => expect(transport.refresh).toHaveBeenCalledTimes(1));
+
+    const readPromise = runtime.request({
+      operation: "mobile_dispatch",
+      method: "GET",
+      path: "/mobile/v1/dispatch?path=%2Fapi%2Fquestions",
+    });
+    await flushSocketWork();
+    expect(transport.http).not.toHaveBeenCalled();
+
+    refreshGate.resolve(true);
+    await renewing;
+    await vi.waitFor(() => expect(transport.http).toHaveBeenCalledTimes(1));
+    expect(httpCalls[0]?.path).toBe("/mobile/v1/dispatch?path=%2Fapi%2Fquestions");
+    fixture.emit({ type: "http_response", request_id: httpCalls[0]!.id, status: 200, headers: {}, body_base64: "" });
+    await expect(readPromise).resolves.toMatchObject({ status: 200 });
+    runtime.dispose();
+  });
+
+  it("recovers and retries once when a GET request hits a transient network error with an active socket", async () => {
+    const fixture = socketTransportFixture();
+    fixture.wsPing.mockResolvedValue(false);
+    let nextId = 0;
+    const httpCalls: Array<{ path: string; id: number }> = [];
+    const transport: MobileTransport = {
+      ...fixture.transport,
+      http: vi.fn(async (req) => {
+        const id = ++nextId;
+        httpCalls.push({ path: req.path, id });
+        return id;
+      }),
+    };
+    const runtime = createMobileRuntime(transport);
+    const socket = runtime.createWebSocket("wss://host/mobile/v1/ws");
+    await vi.waitFor(() => expect(socket.readyState).toBe(1));
+
+    const promise = runtime.request({
+      operation: "mobile_dispatch",
+      method: "GET",
+      path: "/mobile/v1/dispatch?path=%2Fapi%2Fquestions",
+    });
+    await vi.waitFor(() => expect(transport.http).toHaveBeenCalledTimes(1));
+    fixture.emit({ type: "http_error", request_id: httpCalls[0]!.id, code: "network" });
+
+    await vi.waitFor(() => expect(fixture.wsPing).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(transport.refresh).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(transport.http).toHaveBeenCalledTimes(2));
+    fixture.emit({ type: "http_response", request_id: httpCalls[1]!.id, status: 200, headers: {}, body_base64: "" });
+    await expect(promise).resolves.toMatchObject({ status: 200 });
+    runtime.dispose();
+  });
+
+  it("does not retry a POST request on a transient network error", async () => {
+    const fixture = socketTransportFixture();
+    const transport: MobileTransport = {
+      ...fixture.transport,
+      http: vi.fn(async () => 1),
+    };
+    const runtime = createMobileRuntime(transport);
+    const socket = runtime.createWebSocket("wss://host/mobile/v1/ws");
+    await vi.waitFor(() => expect(socket.readyState).toBe(1));
+
+    const promise = runtime.request({
+      operation: "mobile_mutation",
+      method: "POST",
+      path: "/mobile/v1/mutation",
+    });
+    await vi.waitFor(() => expect(transport.http).toHaveBeenCalledTimes(1));
+    fixture.emit({ type: "http_error", request_id: 1, code: "network" });
+    await expect(promise).rejects.toThrow("network");
+    expect(fixture.wsPing).not.toHaveBeenCalled();
+    expect(transport.http).toHaveBeenCalledTimes(1);
+    runtime.dispose();
+  });
+});
