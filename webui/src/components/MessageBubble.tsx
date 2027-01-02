@@ -295,6 +295,11 @@ function deliveryErrorCopy(
         title: t("errors.messageTooBig.title"),
         body: t("errors.messageTooBig.body"),
       };
+    case "full_access_unavailable":
+      return {
+        title: t("errors.fullAccessUnavailable.title"),
+        body: t("errors.fullAccessUnavailable.body"),
+      };
     case "workspace_scope_rejected":
       return {
         title: t("errors.workspaceScopeRejected.title"),
@@ -369,7 +374,7 @@ function UserDeliveryStatus({
     );
   }
 
-  if (errorKind === "session_recovery_required") {
+  if (errorKind === "session_recovery_required" || errorKind === "full_access_unavailable") {
     const { title, body } = deliveryErrorCopy(errorKind, t);
     return (
       <div role="alert" className="max-w-72 break-words text-right text-[12px] leading-4 text-destructive">

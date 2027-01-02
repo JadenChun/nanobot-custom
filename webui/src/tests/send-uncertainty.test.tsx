@@ -279,6 +279,80 @@ describe("admission refused for session recovery", () => {
 });
 
 describe("canonical activity projection over the actual client and shell", () => {
+  it.each(["direct", "after reconnect"])("handles a Full access refusal %s", async (scenario) => {
+    vi.stubGlobal("crypto", webcrypto);
+    const chatId = "chat-title";
+    const key = `websocket:${chatId}`;
+    let historyReads = 0;
+    const canonical: UIMessage[] = [];
+    const scope = { ...folderAccessThreadFixture.workspace_scope!, access_mode: "full" as const, restrict_to_workspace: false };
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).includes(`/api/sessions/${encodeURIComponent(key)}/webui-thread`)) {
+        historyReads += 1;
+        return { ok: true, status: 200, json: async () => ({
+          ...folderAccessThreadFixture, sessionKey: key, messages: canonical, workspace_scope: scope, workspace_access_request: null,
+          active_turn_id: null, has_pending_tool_calls: false, stop_target: null,
+          workspace_permissions: { version: 1, runtime_id: "b".repeat(32), revision: 5,
+            mode: "full", state: "active", can_enable_full: false,
+            full_access_unavailable_reason: null, task_access: null, retirement: null },
+        }) };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    }));
+    const client = new KohakuClient({ url: "ws://test", maxBackoffMs: 500,
+      socketFactory: (url) => new FakeSocket(url) as unknown as WebSocket });
+    clients.push(client);
+    client.connect();
+    FakeSocket.instances[0]!.fakeOpen();
+    render(<ClientProvider client={client} token="tok"><ThreadShell
+      session={{ key, chatId, channel: "websocket", createdAt: null, updatedAt: null, preview: "" }}
+      title="Unknown projection" onToggleSidebar={() => {}} workspaceScope={scope}
+      workspaceControls={{ can_change_project: true, can_use_full_access: true, permission_v2: true }}
+      workspaces={{ schema_version: 2, default_access_mode: "restricted", default_scope: scope,
+        managed_access: true, management: { grants_revision: 1, grants: [], repositories: [] },
+        controls: { can_change_project: true, can_use_full_access: true, permission_v2: true, can_manage_folders: true,
+          can_manage_catalog: true, can_discover_repositories: true } }}
+    /></ClientProvider>);
+    await waitFor(() => expect(historyReads).toBe(1));
+    let socket = FakeSocket.instances[0]!;
+    act(() => socket.fakeMessage({ event: "attached", chat_id: chatId, input_attempt_source: {
+      version: 1, source: { store_identity: "a".repeat(64), session_key: key,
+        incarnation: "chat-incarnation", generation: 0 },
+      source_token: "b".repeat(32), principal: "c".repeat(64),
+    } }));
+    const access = await screen.findByRole("button", { name: "Workspace access mode: Full access" });
+    fireEvent.change(screen.getByLabelText("Message input"), { target: { value: "Hello" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    const sends = () => FakeSocket.instances.flatMap((s) => s.sent.map((f) => JSON.parse(f)))
+      .filter((frame) => frame.type === "message");
+    await waitFor(() => expect(sends()[0]?.input_attempt).toBeDefined());
+    if (scenario === "after reconnect") {
+      act(() => socket.fakeCloseWithCode(1006));
+      await act(async () => {
+        await client.retry();
+        socket = FakeSocket.instances.at(-1)!;
+        socket.fakeOpen();
+      });
+    }
+    act(() => socket.fakeMessage({ event: "error", chat_id: chatId, turn_id: sends()[0].turn_id,
+      detail: "workspace_scope_rejected", reason: "full_access_unavailable" }));
+    if (scenario === "direct") {
+      expect(await screen.findByText("Full access is unavailable")).toBeVisible();
+      expect(screen.queryByText(/^Working(?: · |$)/)).toBeNull();
+      expect(client.hasUnknownMessageSend(chatId)).toBe(false);
+      expect(access).toBeEnabled();
+      fireEvent.pointerDown(access, { button: 0, ctrlKey: false });
+      const sandbox = await screen.findByRole("menuitem", { name: "Sandbox" });
+      expect(sandbox).toBeEnabled();
+      fireEvent.click(sandbox);
+    } else {
+      expect(client.hasUnknownMessageSend(chatId)).toBe(true);
+      expect(access).toBeDisabled();
+    }
+    expect(screen.getByText("Hello")).toBeVisible();
+    expect(sends()).toHaveLength(1);
+  });
+
   it.each([false, true])("repairs idle history without admitting/replaying an unknown attempt (omitted=%s)", async (omitted) => {
     await preloadMarkdownText();
     const chatId = "chat-title";

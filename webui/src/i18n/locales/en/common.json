@@ -1970,6 +1970,10 @@
       "title": "Message too large",
       "body": "The server rejected your last message because it exceeded the size limit. Remove some images or try smaller files, then send again."
     },
+    "fullAccessUnavailable": {
+      "title": "Full access is unavailable",
+      "body": "The gateway rejected this message. Open the access menu and select Full access again or choose Sandbox."
+    },
     "workspaceScopeRejected": {
       "title": "Workspace was not changed",
       "body": "The gateway rejected this project or access mode. Choose an existing project or a different access mode, then try again."

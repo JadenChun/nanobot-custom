@@ -242,6 +242,9 @@ export type StreamError =
 
 export function messageDeliveryErrorKind(error: StreamError): MessageDeliveryErrorKind | undefined {
   if (error.kind === "model_request_failed") return undefined;
+  if (error.kind === "workspace_scope_rejected" && error.reason === "full_access_unavailable") {
+    return "full_access_unavailable";
+  }
   if (
     error.kind === "turn_rejected"
     && error.detail === "not_admitted"
@@ -405,6 +408,7 @@ interface PendingMessageSend {
   startsNewRun: boolean;
   state: PendingMessageState;
   transportSettled?: boolean;
+  receivedResponse?: boolean;
   queuedAttempt?: QueuedAttemptObservation;
   recovery?: {
     capability: InputAttemptCapability;
@@ -2475,6 +2479,26 @@ export class KohakuClient {
       return;
     }
     const correlatedChatId = (parsed as { chat_id?: string }).chat_id;
+    if (correlatedChatId && receivedTurnId) {
+      const key = this.runSendKey(correlatedChatId, receivedTurnId);
+      const pending = this.pendingMessageSends.get(key);
+      if (pending?.recovery && !pending.recovery.proven) {
+        // The gateway checks Full access before dispatch. Only its direct
+        // response to this fresh send can release the composer. A late error
+        // cannot settle an earlier socket's attempt or a restored queue row.
+        if (parsed.event === "error" && parsed.detail === "workspace_scope_rejected"
+          && parsed.reason === "full_access_unavailable" && !parsed.request_id
+          && pending.state === "sent" && !pending.receivedResponse && !pending.queuedAttempt
+          && this.socketPendingMessageSendKeys.has(key)) {
+          this.clearPendingMessageSend(correlatedChatId, receivedTurnId);
+          this.retireRejectedRun(correlatedChatId, receivedTurnId);
+          this.emitError({ kind: "workspace_scope_rejected", reason: parsed.reason,
+            chatId: correlatedChatId, turnId: receivedTurnId });
+          return;
+        }
+        pending.receivedResponse = true;
+      }
+    }
     let admission: LocalInputAdmission | undefined;
     const completedTurnEvent = correlatedChatId !== undefined
       && this.isCanonicalCompletedTurnEvent(correlatedChatId, parsed);

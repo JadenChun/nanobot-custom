@@ -17,6 +17,7 @@ export type UITurnPhase = "user" | "reasoning" | "activity" | "answer" | "comple
 export type MessageDeliveryStatus = "sending" | "accepted" | "failed" | "unknown";
 export type MessageDeliveryErrorKind =
   | "message_too_big"
+  | "full_access_unavailable"
   | "workspace_scope_rejected"
   | "connection_closed"
   | "admission_unknown"
