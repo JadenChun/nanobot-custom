@@ -268,6 +268,13 @@ export const ThreadMessages = memo(function ThreadMessages({
     directDomUpdatesMode: "transform",
   });
 
+  // A cached row can wrap differently after a width change. Keep the reader's
+  // position even on upward scroll, but let a visible reply grow below the fold.
+  virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item, _delta, instance) => {
+    const offset = instance.scrollOffset ?? 0;
+    return instance.itemSizeCache.has(item.key) ? item.end <= offset : item.start < offset;
+  };
+
   // Keep the ref callback identity stable across message/stream updates so
   // React does not detach and re-measure every mounted virtual row on each render.
   const measureVirtualRow = useCallback(
