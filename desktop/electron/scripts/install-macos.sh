@@ -72,7 +72,8 @@ cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 [ -d node_modules ] || bun install --frozen-lockfile
 if [ -n "$identity" ]; then
   # electron-builder looks for Apple Development certificates only in "development" builds.
-  bun run dist:dir -c.mac.type=development "-c.mac.identity=$identity"
+  # Use build/sign-dev.cjs to skip remote timestamping for local dev installs.
+  bun run dist:dir -c.mac.type=development "-c.mac.identity=$identity" -c.mac.sign=build/sign-dev.cjs
 else
   bun run dist:dir
 fi

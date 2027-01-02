@@ -8,6 +8,7 @@ import type { WindowBackgrounds } from "./theme";
 import { applicationMenuTemplate } from "./lifecycle";
 import { type GatewayOrigin, REMOTE_SCHEME } from "./navigation";
 import { defaultRoots, preferencePath } from "./preferences";
+import { createProfileStore } from "./profile-store";
 import { serveRemoteMedia } from "./remote-media";
 import { createProfile, gatewayName, normalizeGatewayName, parseTarget, RemoteClient, type Profile } from "./remote-client";
 import {
@@ -21,30 +22,7 @@ import {
 
 const roots = defaultRoots();
 const scheme = REMOTE_SCHEME;
-const profileFile = "remote-gateways";
 const selectionFile = "selected-gateway";
-const maxProfilesSize = 128 * 1024;
-
-function profiles(): Profile[] {
-  const data = readChoiceFile(roots, profileFile, maxProfilesSize);
-  if (!data) return [];
-  return JSON.parse(safeStorage.decryptString(Buffer.from(data, "base64")));
-}
-
-function checkStorage() {
-  if (!safeStorage.isEncryptionAvailable() ||
-      (process.platform === "linux" && safeStorage.getSelectedStorageBackend() === "basic_text"))
-    throw Error("Unlock the system keychain to save a gateway.");
-}
-
-function saveProfiles(items: Profile[]) {
-  checkStorage();
-  const data = safeStorage.encryptString(JSON.stringify(items)).toString("base64");
-  if (data.length > maxProfilesSize) throw Error("Remove a saved gateway first.");
-  writeChoiceFile(roots, profileFile, data);
-  if (readChoiceFile(roots, profileFile, maxProfilesSize) !== data)
-    throw Error("Could not save gateway credentials.");
-}
 
 export function gatewayMenu(quit: () => unknown, choose: () => void) {
   const menu = applicationMenuTemplate(process.platform, quit) ?? [];
@@ -76,6 +54,9 @@ export class Gateways {
   private client?: RemoteClient;
   private opening = false;
   private switching = false;
+  private remoteMode = false;
+  private swapping = false;
+  private readonly profileStore = createProfileStore({ roots, storage: safeStorage });
   private readonly base = app.getAppPath();
   private readonly pickerRoot = join(this.base, "gateway");
   private readonly directory = join(app.getPath("userData"), "tailnet");
@@ -99,7 +80,7 @@ export class Gateways {
       if (action === "list") {
         const items = [{ id: "", name: "This computer", host: "Local gateway" }];
         try {
-          for (const item of profiles()) items.push({ id: item.id, name: gatewayName(item), host: new URL(item.origin).host });
+          for (const item of this.profileStore.load()) items.push({ id: item.id, name: gatewayName(item), host: new URL(item.origin).host });
         } catch { this.progress("Unlock your keychain to access saved gateways.", false, false); }
         return {
           active: this.activeId,
@@ -109,11 +90,11 @@ export class Gateways {
       }
       if (action === "dismiss" && (this.client || this.local())) return this.closePicker();
       if (action === "rename" && !this.connecting) {
-        const items = profiles();
+        const items = this.profileStore.load();
         const item = items.find(entry => entry.id === value);
         if (!item) throw Error("Gateway no longer available.");
         item.displayName = normalizeGatewayName(code);
-        saveProfiles(items);
+        this.profileStore.save(items);
         if (item.id === this.chatProfile?.id && this.chat) {
           this.chatProfile = item;
           this.chat.setTitle("Kohaku · " + gatewayName(item));
@@ -139,7 +120,7 @@ export class Gateways {
       }
       if (action === "pair") return this.connect("", parseTarget(value, code));
       if (action === "forget" && value && (value !== this.activeId || !this.client)) {
-        const items = profiles();
+        const items = this.profileStore.load();
         const item = items.find(entry => entry.id === value);
         if (!item || !this.pickerHost) return;
         const answer = await dialog.showMessageBox(this.pickerHost, {
@@ -149,7 +130,7 @@ export class Gateways {
         });
         if (answer.response === 1 && !this.switching) {
           this.cancel();
-          saveProfiles(profiles().filter(entry => entry.id !== value));
+          this.profileStore.save(this.profileStore.load().filter(entry => entry.id !== value));
           rmSync(join(this.directory, item.id), { recursive: true, force: true });
           if (value === this.activeId) {
             deleteChoiceFile(roots, selectionFile);
@@ -173,6 +154,7 @@ export class Gateways {
   }
 
   startRemote() {
+    this.remoteMode = true;
     this.opening = !!this.active && !process.argv.includes("--choose-gateway");
     app.on("before-quit", () => {
       this.quitting = true;
@@ -180,11 +162,13 @@ export class Gateways {
     });
     gatewayMenu(() => app.quit(), () => this.choose());
     app.on("activate", () => this.reveal());
-    app.on("window-all-closed", () => app.quit());
+    app.on("window-all-closed", () => {
+      if (!this.swapping) app.quit();
+    });
     // Use the same window for connection progress and the eventual chat.
     if (this.active) {
       let profile: Profile | undefined;
-      try { profile = profiles().find(item => item.id === this.active); }
+      try { profile = this.profileStore.load().find(item => item.id === this.active); }
       catch { /* The picker reports locked storage. */ }
       if (profile) this.createChat(profile);
     }
@@ -291,12 +275,12 @@ export class Gateways {
 
   private async connect(id: string, target?: ReturnType<typeof parseTarget>) {
     this.cancel();
-    const items = profiles();
+    const items = this.profileStore.load();
 
     if (target && items.some(item => item.origin === target.origin))
       throw Error("Already saved. Select this gateway or forget it before pairing again.");
     if (target) {
-      checkStorage();
+      this.profileStore.checkStorage();
       if (this.draft?.origin !== target.origin) this.discardDraft();
       this.draft ??= createProfile(target);
     }
@@ -311,12 +295,16 @@ export class Gateways {
       }, target);
       if (attempt !== this.connecting) return;
       if (target) {
-        saveProfiles([...items, profile]);
+        this.profileStore.save([...items, profile]);
         this.draft = undefined;
       }
       if (this.chatProfile?.id !== profile.id) {
-        attempt.stop();
-        this.switchTo(profile.id);
+        if (this.remoteMode) {
+          await this.switchRemoteInProcess(profile, attempt);
+        } else {
+          attempt.stop();
+          this.switchTo(profile.id);
+        }
       } else {
         this.connecting = undefined;
         this.client = attempt;
@@ -328,6 +316,36 @@ export class Gateways {
       if (this.client === attempt) this.client = undefined;
       attempt.stop();
       throw error;
+    }
+  }
+
+  private async switchRemoteInProcess(profile: Profile, attempt: RemoteClient) {
+    writeChoiceFile(roots, selectionFile, profile.id);
+    if (readChoiceFile(roots, selectionFile, 128) !== profile.id) {
+      throw Error("Could not save gateway selection.");
+    }
+    this.activeId = profile.id;
+    const previousDesktop = this.desktop;
+    const previousClient = this.client;
+    this.swapping = true;
+    try {
+      if (previousClient) {
+        previousClient.onEvent = () => {};
+        previousClient.onFailure = () => {};
+        previousClient.stop();
+      }
+      this.connecting = undefined;
+      this.client = attempt;
+      this.closePicker();
+      previousDesktop?.saveState();
+      this.createChat(profile);
+      await this.showChat(profile);
+      if (previousDesktop && !previousDesktop.window.isDestroyed()) {
+        previousDesktop.window.destroy();
+      }
+      this.reveal();
+    } finally {
+      this.swapping = false;
     }
   }
 
@@ -359,7 +377,7 @@ export class Gateways {
         scheme, host, root, requestUrl: request.url, method: request.method, csp,
       });
     });
-    this.desktop = createDesktopWindow({
+    const desktop = createDesktopWindow({
       session: partition,
       preload: "remote",
       title: "Kohaku · " + gatewayName(profile),
@@ -368,21 +386,32 @@ export class Gateways {
       quit: this.quit,
       isQuitting: () => this.quitting,
     });
-    const chat = this.desktop.window;
-    chat.webContents.on("did-navigate", () => { void this.client?.retireSocket(); });
-    chat.webContents.on("render-process-gone", () => { void this.client?.retireSocket(); });
+    this.desktop = desktop;
+    const chat = desktop.window;
+    chat.webContents.on("did-navigate", () => {
+      if (this.desktop === desktop) void this.client?.retireSocket();
+    });
+    chat.webContents.on("render-process-gone", () => {
+      if (this.desktop === desktop) void this.client?.retireSocket();
+    });
     chat.on("page-title-updated", event => event.preventDefault());
     chat.webContents.on("did-finish-load", () => {
-      if (this.chatProfile) chat.webContents.send("gateway-name", gatewayName(this.chatProfile));
+      if (this.desktop === desktop && this.chatProfile) {
+        chat.webContents.send("gateway-name", gatewayName(this.chatProfile));
+      }
     });
     chat.on("closed", () => {
-      this.gateway.clear();
       partition.protocol.unhandle(scheme);
-      this.desktop = undefined;
-      this.client?.stop();
-      this.client = undefined;
+      if (this.desktop === desktop) {
+        this.gateway.clear();
+        this.desktop = undefined;
+        this.client?.stop();
+        this.client = undefined;
+      }
     });
-    chat.on("show", () => chat.webContents.send("gateway-resume"));
+    chat.on("show", () => {
+      if (this.desktop === desktop) chat.webContents.send("gateway-resume");
+    });
   }
 
   private async showChat(profile: Profile) {
